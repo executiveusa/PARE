@@ -1,7 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "rm -rf out apps/web/out && env -u OD_WEB_DIST_DIR -u OD_WEB_PROD NODE_ENV=production OD_WEB_OUTPUT_MODE= pnpm --filter @open-design/web build && test -f apps/web/out/index.html && cp -R apps/web/out out",
+  "buildCommand": "OD_WEB_OUTPUT_MODE= pnpm --filter @open-design/web build",
   "installCommand": "pnpm install",
-  "outputDirectory": "out",
-  "framework": null
+  "outputDirectory": "apps/web/out",
+  "framework": null,
+  "functions": { "api/pare.js": { "maxDuration": 60 } },
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/pare?prefix=api&path=:path*" },
+    { "source": "/artifacts/:path*", "destination": "/api/pare?prefix=artifacts&path=:path*" },
+    { "source": "/frames/:path*", "destination": "/api/pare?prefix=frames&path=:path*" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
 }
