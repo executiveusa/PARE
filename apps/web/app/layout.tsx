@@ -14,15 +14,21 @@ import '../src/components/ProductionCampaignBadge.module.css';
 import '../src/components/OnboardingWelcome.module.css';
 
 export const metadata: Metadata = {
-  title: 'OpenDesign',
+  title: 'PARÉ — El Estudio de Diseño Mexicano',
+  description:
+    'Tu criterio. Tu diseño. De la idea al diseño final. Estudio de diseño en español sobre Open Design.',
   icons: {
     icon: '/app-icon.png',
     apple: '/app-icon.png',
   },
+  other: {
+    'page-type': 'software',
+    'site-kind': 'software',
+  },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#f7f7f7',
+  themeColor: '#f4f1ea',
 };
 
 /**
@@ -41,9 +47,15 @@ const themeInitScript = `(function(){document.documentElement.setAttribute('data
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang='en' suppressHydrationWarning>
+    <html lang='es-MX' data-type='software' suppressHydrationWarning>
       {/* eslint-disable-next-line @next/next/no-sync-scripts */}
       <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&display=swap"
+        />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: intentional theme-init inline script to prevent FOUC */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>

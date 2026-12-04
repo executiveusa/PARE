@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 
 import { installErrorHandlers } from '../../src/analytics/error-tracking';
 import { MatrixLoader } from '../../src/components/MatrixLoader';
+import { PareLandingGate } from '../../src/pare/PareLandingGate';
 import { installWebObservability } from '../../src/observability/install';
 import { installChatScrollExperiments } from '../../src/runtime/chat-scroll-experiments';
 import { installChatScrollTakeover } from '../../src/runtime/chat-scroll-takeover';
@@ -50,11 +51,15 @@ const App = dynamic(() => import('../../src/App').then((m) => m.App), {
   loading: () => (
     <div className="od-loading-shell">
       <MatrixLoader />
-      <span>Loading OpenDesign…</span>
+      <span>Cargando PARÉ…</span>
     </div>
   ),
 });
 
 export function ClientApp() {
-  return <App />;
+  return (
+    <PareLandingGate>
+      <App />
+    </PareLandingGate>
+  );
 }

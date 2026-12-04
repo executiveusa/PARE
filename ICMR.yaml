@@ -1,0 +1,47 @@
+version: "1.0"
+project: "PARÉ — El Estudio de Diseño Mexicano"
+mode: "brownfield-upstream-wrapper"
+consequence_level: "HIGH"
+
+upstream:
+  repository: "https://github.com/nexu-io/open-design.git"
+  version: "0.27.4"
+  commit: "de4359c6ee6b4f36f9585b7d6c146e26ccb7f2bf"
+  license: "Apache-2.0"
+
+product:
+  repository: "https://github.com/executiveusa/PARE.git"
+  branch: "pare/upstream-wrapper-20261203"
+  legacy_reference_branch: "governor/pare-landing-run-01-20260922"
+  legacy_reference_commit: "53bec188c8"
+  rollback_commit: "de4359c6ee6b4f36f9585b7d6c146e26ccb7f2bf"
+
+infrastructure:
+  netlify_site: "pauli-para"
+  netlify_site_id: "0ced1721-795b-4c9c-8499-91a9e4db1091"
+  api_route: "https://api.thepaulieffect.com/pare/api/"
+  artifacts_route: "https://api.thepaulieffect.com/pare/artifacts/"
+  frames_route: "https://api.thepaulieffect.com/pare/frames/"
+
+governance:
+  primary_authority: "vibe-engineering"
+  vibe_commit: "71d36941ec174060f9aa1c3fb8328e58b7a47918"
+  lifecycle:
+    - INTENT
+    - SPEC
+    - PLAN
+    - BUILD
+    - PROOF
+    - COUNCIL
+    - JUDGE
+    - SHIP
+    - OPERATE
+  current_stage: "BUILD"
+
+artifacts:
+  upstream_glossary: "CONTEXT.md"
+  installation_manifest: "PROOF/upstream-baseline/INSTALLATION-MANIFEST.md"
+  wrapper_ledger: "PROOF/upstream-baseline/WRAPPER-LEDGER.md"
+  cook_brief: "cook/BRIEF.md"
+  cook_rounds: "cook/ROUNDS.md"
+  proof_root: "PROOF/"

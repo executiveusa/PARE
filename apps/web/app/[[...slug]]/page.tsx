@@ -1,4 +1,5 @@
 import { ClientApp } from './client-app';
+import { PareNoScriptFallback } from '../../src/pare/PareNoScriptFallback';
 
 // The whole product is a client-driven SPA: project IDs and file paths are
 // unbounded user input, so we route every URL through this single optional
@@ -14,5 +15,10 @@ export function generateStaticParams() {
 }
 
 export default function Page() {
-  return <ClientApp />;
+  return (
+    <>
+      <PareNoScriptFallback />
+      <ClientApp />
+    </>
+  );
 }
