@@ -156,7 +156,7 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
                   </a>
                 </div>
                 <img
-                  src="/community-templates/dashboard.webp"
+                  src="/pare-studio-live.webp"
                   alt={isEn ? 'PARÉ Studio workspace built on Open Design' : 'Espacio de trabajo de PARÉ Studio sobre Open Design'}
                   className="pare-media-img"
                   loading="eager"
