@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "OD_WEB_OUTPUT_MODE= pnpm --filter @open-design/web build",
-  "installCommand": "pnpm install",
+  "installCommand": "pnpm install --ignore-scripts --filter @open-design/web...",
   "outputDirectory": "apps/web/out",
   "framework": null,
   "functions": { "api/pare.js": { "maxDuration": 60 } },
