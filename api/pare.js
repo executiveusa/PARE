@@ -1,12 +1,12 @@
 // Vercel function: gate + forward to the PARE daemon API. The daemon bearer token
 // lives only in the PARE_API_TOKEN env var here, never in the browser bundle.
 // Callers must pass HTTP Basic auth (user "pare", password = PARE_PASSCODE).
-const crypto = require('crypto');
+import crypto from 'node:crypto';
 const UPSTREAM = 'https://api.thepaulieffect.com/pare/';
 const PREFIXES = new Set(['api', 'artifacts', 'frames']);
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 
-module.exports = async (req, res) => {
+export default async (req, res) => {
   const pass = process.env.PARE_PASSCODE;
   const tok = process.env.PARE_API_TOKEN;
   if (!pass || !tok) { res.statusCode = 500; return res.end('not configured'); }
