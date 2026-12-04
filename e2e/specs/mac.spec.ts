@@ -7,17 +7,29 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { getSidecarStatus, invokeSidecar, stopSidecar } from '@open-design/sidecar';
 
-import { createFakeAgentRuntimes } from '@/fake-agents';
+import { createFakeAgentRuntimes, type FakeAgentRuntime } from '@/fake-agents';
 import { T } from '@/timeouts';
 import {
+  capturePackagedFailureEvidence,
+  PACKAGED_FAILURE_EVIDENCE_DIR,
+} from '@/vitest/packaged-failure-evidence';
+import {
   assertPackagedHomeFirstRunResult,
+  codexAppServerInvocationsCompleted,
+  describePackagedHomeFirstRunStall,
   PACKAGED_HOME_FIRST_RUN_OUTPUT,
   PACKAGED_HOME_FIRST_RUN_PROMPT,
+  PACKAGED_HOME_FIRST_RUN_STAGE_TIMEOUT_MS,
+  packagedHomeFirstRunDiagnosticsExpression,
   packagedHomeFirstRunExpression,
+  packagedHomeFirstRunInPageAwaitMs,
   packagedHomeFirstRunSnapshotExpression,
+  packagedHomeFirstRunStageSatisfied,
   packagedHomeFirstRunSubmitExpression,
   type PackagedHomeFirstRunResult,
+  type PackagedHomeFirstRunStage,
   waitForPackagedHomeFirstRunSetup,
 } from '@/vitest/packaged-home-first-run';
 import { createPackagedSmokeReport } from '@/vitest/packaged-report';
@@ -365,6 +377,7 @@ type UpgradePersistenceSeed = {
 };
 
 type DesktopIdentityMarker = {
+  physicalExecutablePath: string;
   appPath: string;
   executablePath: string;
   pid: number;
@@ -428,18 +441,24 @@ macDescribe('packaged mac runtime smoke', () => {
     const fakeAgentRoot = join(toolsPackDir, 'fixtures', `home-first-run-${namespace}`);
     let firstRunInstalledAppPath: string | null = null;
     let firstRunStarted = false;
+    let firstRunDesktopLogPath: string | null = null;
+    let firstRunFailure: unknown = null;
+    let invocation: FakeAgentRuntime['invocation'];
     try {
       await resetPackagedRuntimeState();
       const fakeAgents = await createFakeAgentRuntimes({
         root: fakeAgentRoot,
         runtimeIds: ['codex'],
+        recordInvocations: true,
       });
+      invocation = fakeAgents.codex.invocation;
       const install = await runToolsPackJson<MacInstallResult>('install');
       firstRunInstalledAppPath = install.installedAppPath;
       await seedPackagedHomeFirstRunConfig(fakeAgents.codex.env);
 
       const start = await runToolsPackJson<MacStartResult>('start');
       firstRunStarted = true;
+      firstRunDesktopLogPath = start.logPath;
       expect(start.source).toBe('installed');
       await waitForHealthyDesktop();
 
@@ -459,16 +478,38 @@ macDescribe('packaged mac runtime smoke', () => {
       });
 
       await waitForPackagedHomeFirstRunSubmit();
-      const firstRun = await waitForPackagedHomeFirstRunOutput();
+      // Two stages, so a red gate can say which half broke. The first ends when
+      // the daemon owns a finished run row; only then is a missing message a
+      // rendering problem rather than an unfinished one.
+      const runFinished = await waitForPackagedHomeFirstRunStage('run-terminal');
+      expect(runFinished.terminalRunStatus).toBe('succeeded');
+
+      const firstRun = await waitForPackagedHomeFirstRunStage('assistant-output');
+      const { report } = await createPackagedSmokeReport('mac');
+      await report.json('first-run/result.json', firstRun);
+      // Preserve the actual default/fallback decision; do not force a transport
+      // or bypass OD Next admission just to make the deterministic fake pass.
+      expect(firstRun.runId).not.toBe('');
+      expect(firstRun.strategyRolloutDecision).not.toBeNull();
+      expect(invocation).toBeDefined();
+      const receipts = (await readFile(invocation!.path, 'utf8')).trim().split('\n')
+        .map((line) => JSON.parse(line));
+      expect(codexAppServerInvocationsCompleted(receipts, invocation!.nonce)).toBe(true);
       expect(firstRun.submitClicked).toBe(true);
       expect(firstRun.projectId).toEqual(expect.any(String));
       expect(firstRun.hrefBefore).toMatch(/^(od:\/\/app\/|http:\/\/127\.0\.0\.1:\d+\/$)/);
       expect(firstRun.hrefAfter).toContain(`/projects/${firstRun.projectId}`);
-      expect(firstRun.injectedAuthorityOutageCount).toBe(1);
-      expect(firstRun.createRunRequestCount).toBeGreaterThanOrEqual(2);
-      expect(firstRun.createRunResponseStatuses[0]).toBe(503);
-      expect(firstRun.createRunResponseStatuses.at(-1)).toBeGreaterThanOrEqual(200);
-      expect(firstRun.createRunResponseStatuses.at(-1)).toBeLessThan(300);
+      // With nothing injected, a cold first run must reach the daemon cleanly:
+      // every create attempt answers 2xx, so no attempt was ever recovered from.
+      // The exact attempt count is deliberately not pinned — the injected outage
+      // made the real count unobservable, and guessing it here would trade a
+      // swallowed red for a false one.
+      expect(firstRun.createRunRequestCount).toBeGreaterThanOrEqual(1);
+      expect(firstRun.createRunResponseStatuses).toHaveLength(firstRun.createRunRequestCount);
+      for (const status of firstRun.createRunResponseStatuses) {
+        expect(status).toBeGreaterThanOrEqual(200);
+        expect(status).toBeLessThan(300);
+      }
       expect(firstRun.runEventRequestCount).toBeGreaterThan(0);
       expect(firstRun.runEventResponseStatuses).toContain(200);
       expect(firstRun.runEventsContainExpectedOutput).toBe(true);
@@ -477,7 +518,26 @@ macDescribe('packaged mac runtime smoke', () => {
       expect(firstRun.workspaceTabClicksBeforeOutput).toBe(0);
       expect(firstRun.navigationEntryCountAfter).toBe(firstRun.navigationEntryCountBefore);
       expect(firstRun.performanceTimeOriginAfter).toBe(firstRun.performanceTimeOriginBefore);
+    } catch (error) {
+      firstRunFailure = error;
+      throw error;
     } finally {
+      if (invocation) {
+        try {
+          const { report } = await createPackagedSmokeReport('mac');
+          await capturePackagedFailureEvidence(report, 'first-run', [
+            { name: 'fixture-invocations.jsonl', read: () => readFile(invocation!.path) },
+          ]);
+        } catch (error) {
+          console.error('failed to preserve packaged fixture receipt', error);
+        }
+      }
+      // Capture before uninstall: cleanup removes the installed app and the next
+      // case's reset deletes the runtime namespace, so evidence not copied out
+      // here no longer exists by the time anyone reads the report.
+      if (firstRunFailure != null) {
+        await capturePackagedHomeFirstRunFailure(firstRunFailure, firstRunDesktopLogPath);
+      }
       if (firstRunStarted || firstRunInstalledAppPath != null) {
         await runToolsPackJson<MacUninstallResult>('uninstall').catch((error: unknown) => {
           console.error('failed to uninstall packaged first-Home-run app during cleanup', error);
@@ -485,7 +545,12 @@ macDescribe('packaged mac runtime smoke', () => {
       }
       await rm(fakeAgentRoot, { force: true, recursive: true }).catch(() => undefined);
     }
-  }, 180_000);
+    // Budget: every wait above (desktop health 90s, composer readiness 45s, the
+    // two staged run waits 90s) must be able to expire and still leave room for
+    // the evidence capture in `finally`. A Vitest-level timeout aborts the case
+    // mid-cleanup, which is exactly how the earlier failures came back with
+    // `logs: {skipped: true}` and nothing else.
+  }, 300_000);
 
   test('installs, starts, inspects, stops, and uninstalls the built mac artifact', async () => {
     const report = await createPackagedSmokeReport('mac');
@@ -670,7 +735,7 @@ macDescribe('packaged mac runtime smoke', () => {
         updateInstall = terminalUpdate.update;
 
         const identity = await readDesktopIdentityMarker();
-        assertPayloadDesktopIdentity(identity, postUpdateInspect.launcher, updaterVersion);
+        assertPayloadDesktopIdentity(identity, postUpdateInspect.launcher, updaterVersion, installedAppPath);
         expect(postUpdateInspect.launcher.attempt).toBeNull();
         assertSettledDesktopHandoff(postUpdateInspect.launcher.handoff);
 
@@ -706,7 +771,7 @@ macDescribe('packaged mac runtime smoke', () => {
         expect(coldInspect.launcher.attempt).toBeNull();
         assertSettledDesktopHandoff(coldInspect.launcher.handoff);
         const coldIdentity = await readDesktopIdentityMarker();
-        assertPayloadDesktopIdentity(coldIdentity, coldInspect.launcher, updaterVersion);
+        assertPayloadDesktopIdentity(coldIdentity, coldInspect.launcher, updaterVersion, installedAppPath);
         expect(coldIdentity.pid).not.toBe(identity.pid);
         const coldPptxInspect = await runToolsPackJson<MacInspectResult>('inspect', ['--expr', persistedPptxExpression]);
         const coldPptx = assertPptxExportEvalValue(coldPptxInspect.eval?.value);
@@ -897,6 +962,48 @@ macDescribe('packaged mac runtime smoke', () => {
   // preference on, a payload downloaded in a previous session must apply on
   // the next cold start's first scheduler tick — install, quit, and relaunch —
   // without any user-facing updater action.
+  const hostedHeadlessTest = !verifyCoreOnly ? test : test.skip;
+  hostedHeadlessTest('restores a headless installed host through LaunchServices without replacing its process', async () => {
+    await resetPackagedRuntimeState();
+    const install = await runToolsPackJson<MacInstallResult>('install');
+    const stamp = { app: 'desktop', channel: updateScenario.channel, namespace, source: 'packaged', mode: 'headless' };
+    try {
+      await seedPackagedOnboardingComplete();
+      await execFileAsync('/usr/bin/open', ['--env', 'OD_UPDATE_ENABLED=0', '-g', '-j', install.installedAppPath, '--args', '--headless']);
+      let headless: DesktopStatus | null = null;
+      const deadline = Date.now() + 120_000;
+      while (Date.now() < deadline) {
+        headless = await getSidecarStatus<DesktopStatus>(stamp).catch(() => null);
+        if (headless?.state === 'running') break;
+        await delay(500);
+      }
+      expect(headless?.state).toBe('running');
+      const pid = headless!.pid;
+      expect(pid).toBeTypeOf('number');
+      expectPathInside(await readPhysicalExecutablePath(pid!), install.installedAppPath);
+      expect(headless?.windowVisible).not.toBe(true);
+      await execFileAsync('/usr/bin/open', [install.installedAppPath]);
+      let restored: DesktopStatus | null = null;
+      const restoreDeadline = Date.now() + 120_000;
+      while (Date.now() < restoreDeadline) {
+        restored = await getSidecarStatus<DesktopStatus>(stamp).catch(() => null);
+        if (restored?.windowVisible === true) break;
+        await delay(500);
+      }
+      expect(restored?.pid).toBe(pid);
+      expect(restored?.windowVisible).toBe(true);
+      const health = await invokeSidecar<{ ok: boolean; value?: unknown }>(stamp, 'eval', { expression: healthExpression });
+      expect(health.ok).toBe(true);
+      expect(assertHealthEvalValue(health.value).health.version).toBe(updateScenario.expectedCurrentVersion);
+      await execFileAsync('/usr/bin/open', [install.installedAppPath]);
+      expect((await getSidecarStatus<DesktopStatus>(stamp))?.pid).toBe(pid);
+    } finally {
+      await stopSidecar(stamp);
+      await runToolsPackJson<MacStopResult>('stop');
+      await runToolsPackJson<MacUninstallResult>('uninstall');
+    }
+  }, 300_000);
+
   const silentUpdateTest = !verifyCoreOnly && updateFixture === 'tools-serve' ? test : test.skip;
   silentUpdateTest('applies a downloaded payload silently on the next cold start', async () => {
     const updateEnv = captureUpdateEnv();
@@ -1076,7 +1183,10 @@ macDescribe('packaged mac runtime smoke', () => {
       // Self-heal: real recovery releases ship as version+1 (versioned
       // artifacts are immutable), so the next update arrives under a bumped
       // version with a healthy payload and converges.
-      const healedVersion = bumpCountedVersion(targetVersion);
+      const healedVersion = resolvePackagedUpdateScenario({
+        releaseChannel: updateScenario.channel,
+        releaseVersion: targetVersion,
+      }).fixtureVersion;
       const healedPayloadPath = await buildVersionBumpedMacPayloadFixture(
         localPayload.payloadPath,
         corruptWorkDir,
@@ -2310,34 +2420,104 @@ async function waitForHealthyDesktop(): Promise<MacInspectResult> {
   throw new Error(`packaged mac runtime did not become healthy: ${formatUnknown(lastResult)}`);
 }
 
-async function waitForPackagedHomeFirstRunOutput(): Promise<PackagedHomeFirstRunResult> {
-  const timeoutMs = 15_000;
+/**
+ * Wait for one stage of the cold first run, polling inside the page.
+ *
+ * Each `tools-pack mac inspect` pays a full Node + tsx cold start, so a Node-side
+ * poll loop spends most of its budget starting processes instead of observing
+ * the product. Handing the wait to the page turns one process into one window of
+ * continuous observation, and a transient inspect failure now costs a retry
+ * rather than the whole wait.
+ */
+async function waitForPackagedHomeFirstRunStage(
+  stage: PackagedHomeFirstRunStage,
+): Promise<PackagedHomeFirstRunResult> {
+  const timeoutMs = PACKAGED_HOME_FIRST_RUN_STAGE_TIMEOUT_MS[stage];
   const startedAt = Date.now();
-  let lastResult: unknown = null;
+  let snapshot: PackagedHomeFirstRunResult | null = null;
+  let lastError: unknown = null;
 
-  while (Date.now() - startedAt < timeoutMs) {
-    const inspect = await runToolsPackJson<MacInspectResult>('inspect', [
-      '--expr',
-      packagedHomeFirstRunSnapshotExpression(),
-    ]);
-    lastResult = inspect;
-    if (inspect.eval?.ok === true) {
-      const snapshot = assertPackagedHomeFirstRunResult(inspect.eval.value);
-      lastResult = snapshot;
-      if (
-        snapshot.assistantText.includes(PACKAGED_HOME_FIRST_RUN_OUTPUT)
-        && snapshot.daemonAssistantText.includes(PACKAGED_HOME_FIRST_RUN_OUTPUT)
-        && snapshot.runEventsContainExpectedOutput
-      ) {
-        return snapshot;
+  for (;;) {
+    const awaitMs = packagedHomeFirstRunInPageAwaitMs(timeoutMs - (Date.now() - startedAt));
+    try {
+      const inspect = await runToolsPackJson<MacInspectResult>('inspect', [
+        '--expr',
+        packagedHomeFirstRunSnapshotExpression({ awaitMs, stage }),
+      ]);
+      if (inspect.eval?.ok === true) {
+        snapshot = assertPackagedHomeFirstRunResult(inspect.eval.value);
+        lastError = null;
+        if (packagedHomeFirstRunStageSatisfied(stage, snapshot)) return snapshot;
+      } else {
+        lastError = inspect.eval ?? inspect;
       }
+    } catch (error) {
+      lastError = error;
     }
-    await delay(750);
+    if (Date.now() - startedAt >= timeoutMs) break;
+    await delay(250);
   }
 
   throw new Error(
-    `packaged first Home run did not render assistant output without recovery: ${formatUnknown(lastResult)}`,
+    [
+      `packaged first Home run stage "${stage}" timed out after ${Math.round((Date.now() - startedAt) / 1000)}s`,
+      describePackagedHomeFirstRunStall(stage, snapshot),
+      ...(lastError == null ? [] : [`last inspection error: ${formatUnknown(lastError)}`]),
+      `snapshot: ${formatUnknown(snapshot)}`,
+    ].join('\n'),
   );
+}
+
+/**
+ * Persist what a failed cold first run left behind, before cleanup destroys it.
+ *
+ * The daemon's own run rows are the only observation that separates "the run is
+ * still going" from "the run failed"; the DOM, the conversation messages, and
+ * the run event stream all read as "no output" in both cases and cannot falsify
+ * one another. Capture runs while the desktop is still alive, then the desktop
+ * log last so it also covers the diagnostic requests themselves.
+ */
+async function capturePackagedHomeFirstRunFailure(
+  error: unknown,
+  desktopLogPath: string | null,
+): Promise<void> {
+  try {
+    const { report } = await createPackagedSmokeReport('mac');
+    const entries = await capturePackagedFailureEvidence(report, PACKAGED_FAILURE_EVIDENCE_DIR, [
+      { name: 'error.txt', read: async () => `${formatUnknown(error)}\n` },
+      {
+        name: 'runs.json',
+        read: async () => {
+          const inspect = await runToolsPackJson<MacInspectResult>('inspect', [
+            '--expr',
+            packagedHomeFirstRunDiagnosticsExpression(),
+          ]);
+          if (inspect.eval?.ok !== true) {
+            throw new Error(`packaged diagnostics eval failed: ${formatUnknown(inspect.eval)}`);
+          }
+          return `${JSON.stringify(inspect.eval.value, null, 2)}\n`;
+        },
+      },
+      {
+        name: 'tools-pack-logs.json',
+        read: async () => `${JSON.stringify(await runToolsPackJson<LogsResult>('logs'), null, 2)}\n`,
+      },
+      {
+        name: 'desktop-latest.log',
+        read: async () => {
+          if (desktopLogPath == null) {
+            throw new Error('the packaged desktop never started, so no log path was reported');
+          }
+          return await readFile(desktopLogPath);
+        },
+      },
+    ]);
+    console.error(
+      `packaged first Home run failure evidence in ${report.root}: ${JSON.stringify(entries, null, 2)}`,
+    );
+  } catch (captureError) {
+    console.error('failed to capture packaged first Home run failure evidence', captureError);
+  }
 }
 
 async function waitForPackagedHomeFirstRunSubmit(): Promise<void> {
@@ -2486,6 +2666,10 @@ async function buildCorruptedMacPayloadFixture(payloadZipPath: string, workDir: 
     const executablePath = join(extractRoot, executableRelPath);
     await writeFile(executablePath, '#!/bin/sh\nexit 87\n', 'utf8');
     await chmod(executablePath, 0o755);
+    // Hosted launchers import payload code without running its executable.
+    // Corrupt that entry too so the fixture exercises both architectures.
+    const resources = join(dirname(dirname(executablePath)), 'Resources');
+    await writeFile(join(resources, 'app', 'prebundled', 'packaged-main.mjs'), 'process.exit(87);\n', 'utf8');
   });
 }
 
@@ -2515,13 +2699,6 @@ async function buildVersionBumpedMacPayloadFixture(
   });
 }
 
-function bumpCountedVersion(version: string): string {
-  const match = /^(.*[.-](?:beta|betas|prerelease|preview))\.(\d+)$/.exec(version);
-  if (match?.[1] == null || match[2] == null) {
-    throw new Error(`rollback acceptance requires a counted version to bump: ${version}`);
-  }
-  return `${match[1]}.${Number(match[2]) + 1}`;
-}
 
 /**
  * Reset the namespace to a pristine pre-install state. `uninstall` removes the
@@ -2606,6 +2783,12 @@ async function waitForUpdaterPopupMatching(
   throw new Error(`${label}: updater popup timed out: ${formatUnknown(lastResult)}`);
 }
 
+async function readPhysicalExecutablePath(pid: number): Promise<string> {
+  const physical = await execFileAsync('/bin/ps', ['-ww', '-p', String(pid), '-o', 'command=']);
+  // Electron switches follow the executable; preserve spaces in the app path.
+  return physical.stdout.trim().split(' --', 1)[0]!;
+}
+
 async function readDesktopIdentityMarker(): Promise<DesktopIdentityMarker> {
   const status = (await runToolsPackJson<MacInspectResult>('inspect')).status;
   if (typeof status?.executablePath !== 'string' || typeof status.pid !== 'number') {
@@ -2614,14 +2797,20 @@ async function readDesktopIdentityMarker(): Promise<DesktopIdentityMarker> {
   const marker = '/Contents/MacOS/';
   const markerIndex = status.executablePath.indexOf(marker);
   const appPath = markerIndex < 0 ? status.executablePath : status.executablePath.slice(0, markerIndex);
-  return { appPath, executablePath: status.executablePath, pid: status.pid, version: 1 };
+  const physicalExecutablePath = await readPhysicalExecutablePath(status.pid);
+  return { appPath, executablePath: status.executablePath, physicalExecutablePath, pid: status.pid, version: 1 };
 }
 
 function assertPayloadDesktopIdentity(
   identity: DesktopIdentityMarker,
   launcher: LauncherSnapshot,
   version: string,
+  installedAppPath: string | null,
 ): void {
+  // Hosted installs report the logical payload to the historical daemon bridge,
+  // while the OS must keep executing the stable installed app.
+  expect(installedAppPath).not.toBeNull();
+  expectPathInside(identity.physicalExecutablePath, installedAppPath!);
   const payloadRoot = join(launcher.versionsRoot, version, 'payload');
   expect(identity.pid).toBeGreaterThan(0);
   expectPathInside(identity.appPath, payloadRoot);

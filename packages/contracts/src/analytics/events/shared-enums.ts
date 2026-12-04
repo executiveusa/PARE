@@ -4,6 +4,19 @@
  */
 // ---- Shared enums --------------------------------------------------------
 
+// Persisted product intent is independent of execution strategy or video engine.
+// Unknown preserves old projects without guessing their scene from discovery.
+export type TrackingProjectIntent =
+  | 'live-artifact'
+  | 'web-clone'
+  | 'document'
+  | 'webgl-experience'
+  | 'worker-visualizer'
+  | 'marketing'
+  | 'hyperframes'
+  | 'motion-design'
+  | 'unknown';
+
 export type TrackingProjectKind =
   | 'prototype'
   // `web_clone` / `wireframe` / `mobile` / `live_artifact` are prototype-kind
@@ -75,6 +88,14 @@ export type TrackingAmrEntrySource =
   | 'chat_error_recharge'
   | 'chat_error_upgrade'
   | 'chat_balance_gate_upgrade'
+  // 流水里的升级卡(交付稿第 75 / 76 格)。与 `chat_balance_gate_upgrade` 分开:
+  // 告警档现在**只出卡不弹窗**,两者是不同的出站面,合并会让漏斗读不出
+  // 「卡带来的升级」和「弹窗带来的升级」哪个在起作用。
+  | 'chat_upgrade_card'
+  // 同一张卡,但落点是 vela 的自动充值设置而不是 Pricing —— Max 档的所有者
+  // 没有更高的套餐可买,充值才是解法(规格 §6.V)。和上面分开记,否则漏斗会把
+  // 「卖套餐」和「劝充值」算成同一件事。
+  | 'chat_upgrade_card_auto_recharge'
   | 'home_balance_gate_upgrade'
   | 'chat_low_balance_warn_recharge'
   | 'home_low_balance_warn_recharge'
@@ -315,6 +336,7 @@ export type TrackingRunFailureDetail =
   | 'provider_resource_not_found'
   | 'upstream_5xx'
   | 'upstream_client_error'
+  | 'region_not_supported'
   | 'stream_disconnected'
   | 'network_error'
   | 'provider_high_demand'
@@ -341,18 +363,37 @@ export type TrackingRunFailureDetail =
   | 'agent_protocol_error'
   | 'acp_frame_too_large'
   | 'session_resume_expired'
+  // Two local processes raced to refresh the same stored OAuth credential and
+  // one lost the lock (Claude Code: "another Claude Code process is refreshing
+  // it or exited mid-refresh"). The credential itself is valid — nothing is
+  // expired, revoked or misconfigured — so this must not land in `auth`, whose
+  // verdict prescribes a sign-in the user does not need. The contending holder
+  // releases the lock within seconds, which is why the agent itself calls the
+  // condition transient; named here so it stays retryable rather than falling
+  // through to an opaque exit.
+  | 'credential_refresh_contention'
   | 'fabricated_role_marker'
   | 'permission_request_not_found'
   | 'qoder_stop_sequence'
   | 'signal_killed'
   | 'process_crashed'
   | 'cpu_unsupported'
+  // The bundled Bun-compiled runtime cannot load on this OS version (Windows
+  // builds older than 10 1809 exit with STATUS_ENTRYPOINT_NOT_FOUND before
+  // readiness). Deterministic, so never retried.
+  | 'os_unsupported'
+  // Risk control suspended the account (vela returns JSON-RPC -32600 with
+  // `data.kind: "account_suspended"`, `retryable: false`). Named because
+  // retrying is guaranteed to fail the same way: without this it lands in
+  // `fatal_rpc_error` and the card offers a Retry the user can only burn on.
+  | 'account_suspended'
   | 'interrupted'
   | 'exit_code'
   | 'terminated_unknown'
   | 'stream_error'
   | 'exit_nonzero'
   | 'fatal_rpc_error'
+  | 'continuation_incomplete'
   | 'execution_failed'
   | 'user_cancelled'
   | 'unknown';
@@ -428,11 +469,53 @@ export type TrackingRunAdmissionStatus =
   | 'unknown';
 export type TrackingRunTerminalIntegrity =
   | 'canonical'
+  | 'duplicate'
   | 'late'
   | 'reconciled'
   | 'overwritten'
   | 'permanently_missing'
   | 'post_terminal_activity';
+export type TrackingRunTerminationOrigin =
+  | 'user_cancel'
+  | 'project_cleanup'
+  | 'watchdog_cleanup'
+  | 'daemon_quit'
+  | 'update_apply'
+  | 'unknown';
+export type TrackingRunTerminalPersistenceStatus =
+  | 'acknowledged'
+  | 'failed'
+  | 'unknown';
+export type TrackingRunTerminalPersistenceErrorType =
+  | 'permission_denied'
+  | 'read_only_storage'
+  | 'storage_full'
+  | 'storage_unavailable'
+  | 'serialization_failed'
+  | 'unknown';
+export type TrackingRunPosthogDeliveryStatus =
+  | 'unknown'
+  | 'in_flight'
+  | 'queued'
+  | 'not_expected'
+  | 'failed';
+export type TrackingRunPosthogAcknowledgement =
+  | 'unknown'
+  | 'local_buffer'
+  | 'none';
+export type TrackingRunPosthogErrorType =
+  | 'not_configured'
+  | 'metrics_consent_disabled'
+  | 'config_read_failed'
+  | 'enqueue_failed';
+export type TrackingRunMatureUnfinishedState =
+  | 'still_running'
+  | 'terminated_persistence_missing'
+  | 'terminal_persisted_posthog_failed'
+  | 'recovery_pending'
+  | 'permanently_missing'
+  | 'unknown';
+export type TrackingRunReconciliationIntegrity = 'recovered';
 export type TrackingRunLifecyclePhase =
   | 'queued'
   | 'prompt_build'
@@ -599,6 +682,8 @@ export type TrackingFeedbackReasonCode =
   | 'followed_design_system'
   | 'missed_request'
   | 'weak_visual'
+  | 'could_not_run'
+  | 'too_slow'
   | 'incomplete_output'
   | 'hard_to_use'
   | 'missed_design_system'

@@ -58,6 +58,8 @@ type RunStatus = {
   id: string;
   status: string;
   errorCode: string | null;
+  /** The child's own exit status — how this spec proves the SIGTERM landed. */
+  exitCode: number | null;
   terminalTrigger: string | null;
   eventsLogPath: string;
 };
@@ -265,7 +267,14 @@ describe('ACP stall progress age', () => {
 
     // Non-vacuity guard: the child really did exit through its SIGTERM handler,
     // so its shutdown line really was written after the daemon's verdict.
-    expect(finished.error_code).toBe('AGENT_EXIT_143');
+    //
+    // Read off the child's exit status rather than off `error_code`. The
+    // watchdog now NAMES its own verdict on the error frame, so the run carries
+    // the failure's code (`AGENT_EXECUTION_FAILED`) instead of a code derived
+    // from the exit it caused — which never described this failure anyway. The
+    // fact this guard needs is unchanged and still first-hand: 143 is the
+    // child's SIGTERM handler running.
+    expect(run.exitCode).toBe(143);
 
     expect(finished.failure_category).toBe('timeout');
     expect(finished.failure_detail).toBe('timeout');
@@ -435,12 +444,13 @@ describe('ACP stall progress age', () => {
     expect(finished.failure_category).toBe('timeout');
     expect(finished.failure_detail).toBe('timeout');
 
-    // Exactly one terminal failure reached the transcript. A second `error`
-    // here is the inactivity watchdog re-terminalizing the attempt.
-    expect(
-      readRunEventTail(run.eventsLogPath).filter((entry) => entry === 'error').length,
-      progressAgeFailureContext(finished, run),
-    ).toBe(1);
+    // One terminal error per physical attempt. A safe same-run retry is allowed;
+    // another watchdog error within either attempt is still a regression.
+    const attempts = readRunEvents(run.eventsLogPath).join(',').split('run_retry_attempted');
+    for (const attempt of attempts) {
+      expect(attempt.split(',').filter((entry) => entry === 'error').length,
+        progressAgeFailureContext(finished, run)).toBe(1);
+    }
 
     expect(
       finished.last_progress_age_ms,
@@ -470,11 +480,11 @@ function progressAgeFailureContext(
   };
   return [
     `run_finished: ${JSON.stringify(summary)}`,
-    `run event tail: ${JSON.stringify(readRunEventTail(run.eventsLogPath))}`,
+    `run event tail: ${JSON.stringify(readRunEvents(run.eventsLogPath).slice(-30))}`,
   ].join('\n');
 }
 
-function readRunEventTail(eventsLogPath: string | null | undefined): unknown[] {
+function readRunEvents(eventsLogPath: string | null | undefined): unknown[] {
   if (!eventsLogPath) return ['<no eventsLogPath>'];
   try {
     return readFileSync(eventsLogPath, 'utf8')
@@ -489,8 +499,7 @@ function readRunEventTail(eventsLogPath: string | null | undefined): unknown[] {
         } catch {
           return '<unparsable>';
         }
-      })
-      .slice(-30);
+      });
   } catch (error) {
     return [`<unreadable: ${(error as Error).message}>`];
   }

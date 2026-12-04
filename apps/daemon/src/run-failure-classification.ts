@@ -1,3 +1,6 @@
+import os from 'node:os';
+
+import { asObject } from './agent-protocol/acp/json.js';
 import type {
   TrackingRunCancelOrigin,
   TrackingRunFailureCategory,
@@ -14,15 +17,22 @@ import type {
   TrackingRunTerminalTrigger,
 } from '@open-design/contracts/analytics';
 import {
+  AMR_CONTINUATION_ERROR_CODE,
   isMembershipConcurrencyLimitFailure,
   isModelWindowLimitFailure,
 } from '@open-design/contracts';
 
-import { classifyAmrAccountFailure } from './integrations/vela-errors.js';
+import {
+  classifyAmrAccountFailure,
+  reportsPlatformProviderCredentialFault,
+} from './integrations/vela-errors.js';
 import { runFailureEvidence } from './services/run-failure-evidence.js';
 import { summarizeRunToolProgress } from './run-diagnostics.js';
 import { isAcpHandshakeRpcErrorText } from './runtimes/acp-handshake-id.js';
-import { classifyAgentServiceFailure } from './runtimes/auth.js';
+import {
+  classifyAgentServiceFailure,
+  reportsToolPrincipalAuthFailure,
+} from './runtimes/auth.js';
 import type { RunResult, RunStatusForAnalytics } from './run-result.js';
 import type { RunAdmissionEvidence } from './runtimes/run-lifecycle-analytics.js';
 
@@ -42,6 +52,17 @@ export interface RunFailureClassificationInput {
   terminalTrigger?: TrackingRunTerminalTrigger | null;
   events?: RunEventForFailureClassification[];
   admissionEvidence?: RunAdmissionEvidence | undefined;
+  /**
+   * The OS the agent ran on. Defaults to this daemon's host, which is where
+   * every agent child is spawned; tests pass it explicitly.
+   */
+  hostOs?: RunFailureHostOs;
+}
+
+export interface RunFailureHostOs {
+  platform: string;
+  /** `os.release()`, e.g. `10.0.16299` on Windows 10 1709. */
+  release: string;
 }
 
 export interface RunFailureClassification {
@@ -222,7 +243,7 @@ function isWorkspaceCreditsText(text: string): boolean {
 }
 
 function isTimeoutText(text: string): boolean {
-  return /\b(timed?\s*out|timeout|inactivity|stalled|hung|no new output|without emitting any new output)\b/i
+  return /\b(timed?\s*out|timeout|context deadline exceeded|inactivity|stalled|hung|no new output|without emitting any new output)\b/i
     .test(text);
 }
 
@@ -267,12 +288,35 @@ function isBundledBinaryMissingText(text: string): boolean {
   return /\bbundled (?:OpenCode|agent) binary (?:is )?missing\b/i.test(text);
 }
 
+/**
+ * The endpoint was never reached from this machine.
+ *
+ * These are the OS-level answers to "the connection could not even be opened":
+ * the name did not resolve (`getaddrinfo` / `ENOTFOUND` / `EAI_AGAIN`), no route
+ * existed (`EHOSTUNREACH` / `ENETUNREACH` / `ENETDOWN`), or something on the path
+ * refused it (`ECONNREFUSED`).
+ *
+ * This is the FIRST shape a lost network produces, and the reason it needs to be
+ * named separately from `stream_disconnected`: a request has to resolve and
+ * connect before it can be reset, so a machine that just went offline fails at
+ * DNS, not with a socket error. Only a call that was *already streaming* when the
+ * link died reports a reset — which is why the two arrive with different words
+ * for one physical cause, and why matching only the reset vocabulary leaves the
+ * commoner half to fall through to the last-resort `execution_failed` bucket.
+ *
+ * They stay in the client-environment family rather than the upstream one on
+ * purpose: nothing is wrong at the provider, so the honest answer is the
+ * environment card and not "the provider is having trouble".
+ */
+const ENDPOINT_NEVER_REACHED_RE =
+  /\b(ECONNREFUSED|ENETUNREACH|ENETDOWN|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN|getaddrinfo|network unreachable|local connection failed)\b/i;
+
 function clientEnvironmentFailureDetail(text: string): TrackingRunFailureDetail | null {
   if (/\b(Windows Application Control|AppLocker)\b/i.test(text)) return 'host_policy_block';
   if (/\b(SQLite|WAL).*(?:I\/O|readonly|locked|corrupt|failed)\b/i.test(text)) return 'local_storage_failure';
   if (/\b(certificate|CERT_|self[- ]signed|unable to verify)\b/i.test(text)) return 'certificate_failure';
   if (/\b(unsupported proxy protocol|proxy configuration)\b/i.test(text)) return 'proxy_configuration';
-  if (/\b(ECONNREFUSED|ENETUNREACH|network unreachable|local connection failed)\b/i.test(text)) return 'network_configuration';
+  if (ENDPOINT_NEVER_REACHED_RE.test(text)) return 'network_configuration';
   return null;
 }
 
@@ -321,6 +365,20 @@ function isSessionResumeExpiredText(text: string): boolean {
     /\bno conversation found with session id\b/i.test(text) ||
     /\bno session found\b/i.test(text) ||
     /\bsession [\w-]+ not found\b/i.test(text);
+}
+
+// A lost race for the local credential-refresh lock, not a bad credential.
+//
+// Anchored on the contention itself — another holder, or a holder that died
+// mid-refresh — because that is what separates this from a genuinely unusable
+// token. An expired or replayed refresh token reads as "refresh token expired
+// / already used" and belongs to `authDetail`; those phrases are deliberately
+// not matched here. The trailing "or sign in again" in the agent's own message
+// is advice for the persistent case and is likewise not treated as evidence,
+// so a first occurrence cannot be laundered into a sign-in prompt.
+function isTransientCredentialRefreshText(text: string): boolean {
+  return /\banother [\w ]*process is refreshing it\b/i.test(text) ||
+    /\bexited mid-refresh\b/i.test(text);
 }
 
 function promptTooLargeDetail(text: string): TrackingRunFailureDetail | null {
@@ -459,6 +517,14 @@ function authDetail(text: string): TrackingRunFailureDetail {
   return 'auth_required';
 }
 
+function upstreamClientErrorDetail(text: string): TrackingRunFailureDetail {
+  // Only the provider's explicit region denial gets S30. A bare 403, proxy
+  // rejection, or request-shape error keeps the existing client-error detail.
+  return /\bCountry, region, or territory not supported\b/i.test(text)
+    ? 'region_not_supported'
+    : 'upstream_client_error';
+}
+
 function upstreamDetail(text: string): TrackingRunFailureDetail {
   if (/\b(AMR model catalog is (?:temporarily )?unavailable|no endpoints found that support tool use|provider routing)\b/i.test(text)) {
     return 'provider_routing_error';
@@ -468,7 +534,7 @@ function upstreamDetail(text: string): TrackingRunFailureDetail {
     .test(text)) {
     return 'stream_disconnected';
   }
-  if (isUpstreamClientErrorText(text)) return 'upstream_client_error';
+  if (isUpstreamClientErrorText(text)) return upstreamClientErrorDetail(text);
   if (/\b(?:http|status|error|response)(?:[ _-]?code)?[\s:=#-]*5\d\d\b|\b5\d\d\s+(?:bad gateway|service unavailable|internal server error|gateway timeout)|\b(5xx|bad gateway|gateway timeout|internal server error|service unavailable|upstream[ _-](?:error|unavailable)|provider (?:error|unavailable)|overloaded|Unexpected server error|Failed to process error response)\b/i
     .test(text)) {
     return 'upstream_5xx';
@@ -487,6 +553,22 @@ const PROCESS_CRASH_SIGNALS = new Set([
   'SIGBUS',
 ]);
 
+/**
+ * The signals a child never chooses: the OS or an operator ended it. Read from
+ * either the normalized error code or the raw status, because a run can carry
+ * the signal without ever getting an `AGENT_SIGNAL_*` code stamped on it.
+ */
+function forcedSignalName(errorCode: string, signal: unknown): string | null {
+  const named = errorCode.startsWith('AGENT_SIGNAL_')
+    ? errorCode.slice('AGENT_SIGNAL_'.length)
+    : typeof signal === 'string'
+      ? signal
+      : '';
+  if (!named) return null;
+  if (named === 'SIGKILL' || PROCESS_CRASH_SIGNALS.has(named)) return named;
+  return null;
+}
+
 // Classifies a run that died from an OS signal or an interrupt exit code
 // (130 = 128 + SIGINT). Returns null when the failure is not signal/interrupt
 // shaped so the caller can fall through to the generic exit-code bucket.
@@ -501,11 +583,18 @@ function signalInterruptClassification(
   errorCode: string,
   text: string,
   retryableHint: boolean | undefined,
+  /**
+   * The signal when the caller already knows it. A killed run does NOT reliably
+   * carry an `AGENT_SIGNAL_*` code — a real `kill -9` lands as
+   * `AGENT_EXECUTION_FAILED` with the signal only on `status.signal` — so the
+   * code alone is not enough to recognize one.
+   */
+  signalOverride?: string | null,
 ): RunFailureClassification | null {
   const isInterruptExit = errorCode === 'AGENT_EXIT_130';
   const signal = errorCode.startsWith('AGENT_SIGNAL_')
     ? errorCode.slice('AGENT_SIGNAL_'.length)
-    : '';
+    : (signalOverride ?? '');
   if (!signal && !isInterruptExit) return null;
 
   if (signal === 'SIGKILL') {
@@ -623,6 +712,57 @@ function isManagedRuntimeStartupFailureText(text: string): boolean {
 // mislabeled as a processor limitation and lose its retry. The same binary on
 // the same CPU fails deterministically, so cpu_unsupported must never be
 // auto-retried.
+/**
+ * Risk control has suspended the account.
+ *
+ * vela answers with JSON-RPC `-32600`, message "Account temporarily
+ * suspended\nWe detected abnormal payment risk on this account…", and
+ * `data: {"kind":"account_suspended","retryable":false}`. Both are matched: the
+ * ACP bridge does not always surface `data` to the host, and matching only the
+ * structured kind would lose the classification on the paths that carry the
+ * sentence alone (which is exactly how this failure went unnamed until now).
+ */
+function isAccountSuspendedText(text: string): boolean {
+  if (/\baccount_suspended\b/i.test(text)) return true;
+  if (/\baccount temporarily suspended\b/i.test(text)) return true;
+  return /\btemporarily suspended account access\b/i.test(text);
+}
+
+// Oldest Windows build the bundled OpenCode (a Bun-compiled binary) can run on:
+// Bun requires Windows 10 1809 / build 17763 (https://bun.com/docs/installation).
+const MIN_BUN_WINDOWS_BUILD = 17763;
+
+function hostOsOf(input: RunFailureClassificationInput): RunFailureHostOs {
+  return input.hostOs ?? { platform: process.platform, release: os.release() };
+}
+
+function windowsBuildNumber(hostOs: RunFailureHostOs): number | null {
+  if (hostOs.platform !== 'win32') return null;
+  const match = /^\d+\.\d+\.(\d+)/.exec(hostOs.release);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * The bundled OpenCode died at load time because this Windows build is older
+ * than Bun supports. On such builds the loader cannot resolve a Windows API
+ * the binary imports and the process exits with STATUS_ENTRYPOINT_NOT_FOUND
+ * (hex 0xC0000139, or Go/Node's decimal rendering 3221225785) before
+ * readiness. Two gates keep this from mislabeling other failures:
+ * - the status must sit inside vela's bundled-opencode startup wrapper
+ *   (`isManagedRuntimeStartupFailureText`), since any binary can die with a
+ *   missing entry point for unrelated reasons (a broken DLL on PATH);
+ * - the host must be Windows with a build below Bun's floor. On a supported
+ *   build the same status is not explained by the OS version and keeps its
+ *   existing path.
+ * The same binary on the same OS fails deterministically, so this is never
+ * retried.
+ */
+function isWindowsTooOldForBundledRuntime(text: string, hostOs: RunFailureHostOs): boolean {
+  const build = windowsBuildNumber(hostOs);
+  if (build === null || build >= MIN_BUN_WINDOWS_BUILD) return false;
+  return /0xc0000139|\b3221225785\b/i.test(text) && isManagedRuntimeStartupFailureText(text);
+}
+
 function isCpuUnsupportedCrashText(text: string): boolean {
   if (/\bno_avx2\b/i.test(text)) return true;
   return (
@@ -652,6 +792,52 @@ function readRuntimeCloseReason(
     }
   }
   return null;
+}
+
+/**
+ * True when the DAEMON itself declared this run timed out.
+ *
+ * Invariant: a verdict the daemon reached on its own survives without its own
+ * prose. The ACP stage watchdog decides a stage is over and kills the child —
+ * nothing upstream reported anything — and it stamps that decision as
+ * `error.details.kind === 'acp_stage_timeout'` (see `agent-protocol/acp/session.ts`).
+ * Reading the marker rather than regex-matching the sentence it happened to
+ * write is what stops a reworded, wrapped, localized or dropped message from
+ * silently re-filing a watchdog kill as an opaque `process_exit / exit_code` —
+ * which is `retryable: false` / `user_action: 'none'`, the one verdict this
+ * failure must never get, since a retry is its entire remedy.
+ *
+ * The value is matched exactly, and it is namespaced to the mechanism that
+ * writes it. `error.details` is NOT a daemon-private slot — `fail()` copies an
+ * agent's JSON-RPC `error.data` straight into it — so the marker's protection
+ * comes from being a name no upstream payload emits, not from the slot being
+ * unreachable. A generic `kind: 'timeout'`, which any vendor SDK might send for
+ * its own timeout, would have been read here as a watchdog kill that never
+ * happened, and would additionally have outranked the forced-signal guard below.
+ *
+ * This is collision resistance, not authentication: an adapter that deliberately
+ * sent `kind: 'acp_stage_timeout'` would still be believed. Making the verdict
+ * unforgeable requires carrying it in a field agent payload can never reach —
+ * see the note on `fail()` in `agent-protocol/acp/session.ts`.
+ */
+function hasDaemonTimeoutVerdict(
+  events: RunEventForFailureClassification[] = [],
+): boolean {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const rec = events[i];
+    if (!rec || rec.event !== 'error') continue;
+    const payload = rec.data && typeof rec.data === 'object'
+      ? rec.data as Record<string, unknown>
+      : null;
+    const nested = payload?.error && typeof payload.error === 'object'
+      ? payload.error as Record<string, unknown>
+      : null;
+    const details = nested?.details && typeof nested.details === 'object'
+      ? nested.details as Record<string, unknown>
+      : null;
+    if (details?.kind === 'acp_stage_timeout') return true;
+  }
+  return false;
 }
 
 // Promote the opaque `execution_failed` detail to the specific close reason when
@@ -747,7 +933,7 @@ function classification(
   const environment = [
     'auth_required', 'stale_profile', 'refresh_token_reused', 'missing_api_key',
     'invalid_api_key', 'cli_not_installed', 'git_bash_missing',
-    'agent_config_invalid', 'cpu_unsupported', 'host_policy_block',
+    'agent_config_invalid', 'cpu_unsupported', 'os_unsupported', 'host_policy_block',
     'local_storage_failure', 'certificate_failure', 'proxy_configuration',
     'network_configuration',
   ].includes(failure_detail) || localModel;
@@ -860,11 +1046,38 @@ function classifyRunFailureBase(
   }
 
   const errorCode = normalizeCode(input.errorCode ?? input.status.errorCode);
+  if (errorCode === 'OD_NEXT_TASK_BLOCKED') {
+    // The host rejected completion, but this does not establish why the model
+    // failed to satisfy the task contract. Do not infer a provider fault or a
+    // child crash from the blocked reason text (the process may exit zero).
+    return {
+      ...classification('process_exit', 'execution_failed', 'finalize', false, 'none', {
+        evidenceLevel: 'structured_code',
+      }),
+      failure_mechanism: 'unknown',
+      failure_domain: 'unknown',
+      repair_owner: 'unknown',
+    };
+  }
   const text = collectFailureText({ ...input, events });
   const retryableHint = latestRetryable(events);
   // Compute once; used both for the early empty_output guard below and for the
   // fatal_rpc_error promotion later in this function.
   const runtimeCloseReason = readRuntimeCloseReason(events);
+  // The daemon's own watchdog verdict, read structurally. Computed here beside
+  // the other once-only signals because two branches consult it: the forced
+  // signal guard below (a watchdog kill IS a signal, and the reason it was
+  // killed outranks the bare signal) and the timeout branch itself.
+  const daemonTimeoutVerdict = hasDaemonTimeoutVerdict(events);
+  if (input.agentId === 'amr' && events.some((event) => {
+    if (event.event !== 'error') return false;
+    const data = asObject(event.data);
+    const details = asObject(asObject(data?.error)?.details);
+    return details?.code === AMR_CONTINUATION_ERROR_CODE;
+  })) {
+    return classification('process_exit', 'continuation_incomplete',
+      inferFailureStageFromEvents(events, 'post_tool_resume'), false, 'none');
+  }
   const amrFailure = classifyAmrAccountFailure(text);
   const byokOpenCodeProviderNotFound = isByokOpenCodeProviderNotFoundText(
     input.agentId,
@@ -878,6 +1091,25 @@ function classifyRunFailureBase(
       'finalize',
       true,
       'retry',
+    );
+  }
+
+  // Risk control suspended the account. Claimed first because nothing further
+  // down can improve on it and several branches would happily swallow it: the
+  // sentence carries no code any existing pattern matches, so today it falls
+  // through to `fatal_rpc_error` / `execution_failed` and the chat card offers a
+  // Retry that can only fail identically (catalogue R-064; design principle 4).
+  if (isAccountSuspendedText(text)) {
+    return classification(
+      // The account is refused access, so this belongs with the authorization
+      // failures rather than in the opaque process-exit bucket — but unlike the
+      // rest of that bucket there is no sign-in that fixes it, hence
+      // `user_action: 'none'` and a non-retryable verdict.
+      'auth',
+      'account_suspended',
+      inferFailureStageFromEvents(events, 'session_init'),
+      false,
+      'none',
     );
   }
 
@@ -935,6 +1167,55 @@ function classifyRunFailureBase(
     );
   }
 
+  // R-053. Claimed here, immediately after the AMR account branches, because
+  // this is the failure that spent the longest being mistaken for one of them.
+  // vela's link gateway turns an upstream 401/403 into an HTTP 500 under its
+  // own code (`services/link/internal/handlers/openai.go:2074`) and words it
+  // "Upstream provider credentials are missing or invalid." — a sentence
+  // `isAuthDetailText` reads as the caller's missing credentials. The
+  // credentials are the platform's, held in the gateway's configuration, so
+  // there is no sign-in for the user to perform and no retry that changes the
+  // answer: the run failed because the service is misconfigured.
+  if (reportsPlatformProviderCredentialFault(text)) {
+    return classification(
+      'upstream_unavailable',
+      'upstream_5xx',
+      inferFailureStageFromEvents(events, 'first_token_wait'),
+      false,
+      'none',
+    );
+  }
+
+  /*
+   * A forced signal is a STRUCTURAL fact — the child did not report it, the OS
+   * or an operator ended the process — so no amount of leftover stderr can
+   * explain it away. Claimed here, ahead of every text heuristic below.
+   *
+   * Found on a real run (2026-08-27): `kill -9` on the agent child produced
+   * `signal: SIGKILL, exitCode: null`, and the classifier answered
+   * `auth / stale_profile` because a half-written line about local profiles
+   * happened to be in the buffer. The chat card then told the user to run
+   * `/login` — sending them to fix something that was never broken.
+   *
+   * `signalInterruptClassification` already carries the right reasoning ("a
+   * signal is the strongest evidence we have"); it just sat 300 lines too late
+   * to win. Deliberately narrow:
+   *  · only SIGKILL and the crash signals — SIGTERM/SIGINT genuinely accompany
+   *    graceful shutdown and interrupts, where the text does carry more meaning;
+   *  · timeout still wins, because the daemon's watchdog writes its own reason
+   *    before escalating to a kill, and WHY it was killed beats the bare signal.
+   */
+  const forcedSignal = forcedSignalName(errorCode, input.status.signal);
+  if (
+    forcedSignal &&
+    !isTimeoutText(text) &&
+    errorCode !== 'TIMEOUT' &&
+    !daemonTimeoutVerdict
+  ) {
+    const forced = signalInterruptClassification(errorCode, text, retryableHint, forcedSignal);
+    if (forced) return forced;
+  }
+
   const promptSizeDetail = promptTooLargeDetail(text);
   if (errorCode === 'AGENT_PROMPT_TOO_LARGE' || promptSizeDetail) {
     return classification(
@@ -987,6 +1268,31 @@ function classifyRunFailureBase(
     return classification(
       'process_exit',
       'session_resume_expired',
+      'session_init',
+      true,
+      'retry',
+    );
+  }
+
+  // Concurrent refreshes of one stored OAuth credential: a second agent process
+  // (or a `claude login` run by hand) held the refresh lock, so this run's
+  // refresh aborted before a request was ever sent.
+  //
+  // Claimed ahead of every auth branch below on purpose. The agent's message
+  // ends "…or sign in again", and `auth` is fixed at `retryable: false` /
+  // `user_action: 'login'` — so reaching that verdict would tell the user to
+  // re-authenticate a credential that is perfectly valid, and strand the run.
+  // Claimed ahead of the `process_exit` fallbacks for the opposite reason:
+  // there it lands on `exit_nonzero`, which `transientSuppressedReason` refuses
+  // as a non-retryable category, which is how this surfaces today — a dead-end
+  // failure card for a condition the agent itself describes as transient.
+  //
+  // Nothing streamed and no tool ran at `session_init`, so the replay is safe
+  // and the side-effect gates in the retry policy stay satisfied.
+  if (isTransientCredentialRefreshText(text)) {
+    return classification(
+      'process_exit',
+      'credential_refresh_contention',
       'session_init',
       true,
       'retry',
@@ -1098,6 +1404,34 @@ function classifyRunFailureBase(
     );
   }
 
+  // Whose credential failed, asked before what kind of failure it was.
+  //
+  // The `auth` verdict below prescribes `user_action: 'login'`, and the web
+  // renders that as a sign-in the user is expected to perform. It is only true
+  // of a credential the daemon can reach — the agent's own, or the AMR Cloud
+  // session. But this classifier reads one flat blob: `collectFailureText`
+  // (:177) folds `stderr` events into the corpus (:188), so a `gh`, `npm`,
+  // `curl` or MCP credential the agent tripped over mid-run arrives here
+  // wearing the same words. Sending the user to sign in for that is asking them
+  // to do something that cannot work.
+  //
+  // Landed on `tool_error` rather than left to fall through: `tool_error` is
+  // already where the one self-identifying member of this family goes today
+  // (vela's `mcp_auth_required` envelope, via `isToolErrorText` below), so this
+  // joins the existing landing instead of inventing a code. `user_action` is
+  // `'none'` because a missing credential does not fix itself on retry, and the
+  // generic card hands the tool's own line — the one that names what to fix —
+  // back to the user.
+  if (reportsToolPrincipalAuthFailure(text)) {
+    return classification(
+      'tool_error',
+      'tool_error',
+      'tool_execution',
+      false,
+      'none',
+    );
+  }
+
   if (serviceFailure === 'AGENT_AUTH_REQUIRED' || isAuthDetailText(text)) {
     return classification(
       'auth',
@@ -1171,7 +1505,7 @@ function classifyRunFailureBase(
     const retryable = upstreamClientError ? false : retryableHint ?? true;
     return classification(
       'upstream_unavailable',
-      upstreamClientError ? 'upstream_client_error' : upstreamDetail(text),
+      upstreamClientError ? upstreamClientErrorDetail(text) : upstreamDetail(text),
       inferFailureStageFromEvents(events, 'first_token_wait'),
       retryable,
       retryable ? 'retry' : 'none',
@@ -1205,7 +1539,7 @@ function classifyRunFailureBase(
     );
   }
 
-  if (isTimeoutText(text) || errorCode === 'TIMEOUT') {
+  if (isTimeoutText(text) || errorCode === 'TIMEOUT' || daemonTimeoutVerdict) {
     const retryable = retryableHint ?? true;
     const inactivityTimeout = /inactivity|stalled|hung|no new output|without emitting any new output/i.test(text);
     // `attachAcpSession`'s stage watchdog fails the turn with
@@ -1214,7 +1548,12 @@ function classifyRunFailureBase(
     // trigger the terminal reads as a bare AGENT_EXIT_130 — indistinguishable
     // from a user interrupt, which is how the 2026-07-28 AMR stall got
     // attributed to the wrong watchdog and the wrong 15-minute window.
-    const acpStageTimeout = /\bACP\b[^\n]*timed out after \d+\s*ms/i.test(text);
+    //
+    // The structured verdict counts too: it is emitted by that same watchdog
+    // and by nothing else, so the trigger keeps naming the watchdog even when
+    // the sentence it wrote is gone.
+    const acpStageTimeout =
+      daemonTimeoutVerdict || /\bACP\b[^\n]*timed out after \d+\s*ms/i.test(text);
     const terminalTrigger: TrackingRunTerminalTrigger | undefined =
       /without emitting a first output/i.test(text)
         ? 'first_output_deadline'
@@ -1277,6 +1616,18 @@ function classifyRunFailureBase(
     return classification(
       'process_exit',
       'cpu_unsupported',
+      inferFailureStageFromEvents(events, 'session_init'),
+      false,
+      'none',
+    );
+  }
+
+  // Same reasoning as cpu_unsupported: the bundled runtime cannot load on this
+  // Windows build, and the fatal_rpc_error promotion below would retry it.
+  if (isWindowsTooOldForBundledRuntime(text, hostOsOf(input))) {
+    return classification(
+      'process_exit',
+      'os_unsupported',
       inferFailureStageFromEvents(events, 'session_init'),
       false,
       'none',

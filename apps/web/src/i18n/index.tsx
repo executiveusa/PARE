@@ -144,7 +144,7 @@ function readDesktopHostOsLocale(): string | undefined {
 // Exported so tests can pin the priority chain without spinning up the
 // full I18nProvider.
 export function detectInitialLocale(): Locale {
-  if (typeof window === 'undefined') return 'en';
+  if (typeof window === 'undefined') return 'es-ES';
   let storedLocale: string | null = null;
   let storedSource: string | null = null;
   try {
@@ -160,15 +160,8 @@ export function detectInitialLocale(): Locale {
   ) {
     return storedLocale as Locale;
   }
-  const hostOsLocale = readDesktopHostOsLocale();
-  if (hostOsLocale) {
-    const fromHost = resolveSystemLocale([hostOsLocale]);
-    if (fromHost) return fromHost;
-  }
-  const detected = resolveSystemLocale(
-    navigator.languages?.length ? navigator.languages : [navigator.language],
-  );
-  return detected ?? 'en';
+  // PARÉ is Spanish-first: default to Spanish unless the user explicitly chose another locale.
+  return 'es-ES';
 }
 
 interface I18nContextValue {

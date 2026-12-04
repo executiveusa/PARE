@@ -1,0 +1,113 @@
+{
+  "timestamp": "2026-12-03T21:32:30.500Z",
+  "url": "http://127.0.0.1:52204",
+  "evals": {
+    "EVAL_03_motion_duration": {
+      "pass": true,
+      "lockSeconds": 5.6,
+      "copyRevealSeconds": 5.85
+    },
+    "EVAL_04_whole_field_motion": {
+      "pass": true,
+      "movedNonFocalSampled": 6,
+      "rotatedNonFocalSampled": 6,
+      "totalDesktopTiles": 36
+    },
+    "EVAL_05_final_pare_lock": {
+      "pass": true,
+      "finalGlyphs": [
+        "P",
+        "A",
+        "R",
+        "É"
+      ]
+    },
+    "EVAL_09_desktop_1440": {
+      "pass": true,
+      "overflowPx": 0,
+      "totalImgs": 12,
+      "brokenImgs": [],
+      "navCtaHeight": 46,
+      "heroCtaHeight": 54,
+      "h1": "PARÉ — Tu criterio. Tu diseño.",
+      "hasSaintExupery": true,
+      "hasZeroIndexSlop": true,
+      "consoleErrorCount": 0,
+      "consoleErrors": []
+    },
+    "EVAL_12_spanish_first": {
+      "pass": true,
+      "initialLang": "es-MX",
+      "toggledLang": "en",
+      "persistedLang": "en"
+    },
+    "EVAL_14_studio_entry": {
+      "pass": true,
+      "studioPath": "/projects"
+    },
+    "EVAL_10_mobile_390": {
+      "pass": true,
+      "overflowPx": 0,
+      "tileCount": 20,
+      "heroCtaHeight": 54
+    },
+    "EVAL_11_intermediate_breakpoints": {
+      "pass": true,
+      "1024x768": {
+        "overflowPx": 0,
+        "tileCount": 36,
+        "heroCtaHeight": 54
+      },
+      "768x1024": {
+        "overflowPx": 0,
+        "tileCount": 36,
+        "heroCtaHeight": 54
+      },
+      "320x740": {
+        "overflowPx": 0,
+        "tileCount": 20,
+        "heroCtaHeight": 54
+      }
+    },
+    "EVAL_06_reduced_motion": {
+      "pass": true,
+      "rmState": {
+        "elapsed": 6.35,
+        "resolved": true,
+        "copyVisible": true,
+        "tileCount": 36
+      }
+    },
+    "EVAL_07_js_disabled": {
+      "pass": true,
+      "hasHeadline": true,
+      "hasQuote": true,
+      "hasStudioLink": true
+    }
+  },
+  "metrics": {
+    "1024x768": {
+      "overflowPx": 0,
+      "tileCount": 36,
+      "heroCtaHeight": 54
+    },
+    "768x1024": {
+      "overflowPx": 0,
+      "tileCount": 36,
+      "heroCtaHeight": 54
+    },
+    "390x844": {
+      "overflowPx": 0,
+      "tileCount": 20,
+      "heroCtaHeight": 54
+    },
+    "320x740": {
+      "overflowPx": 0,
+      "tileCount": 20,
+      "heroCtaHeight": 54
+    },
+    "contactSheet": "PROOF/motion/contact-sheet.jpg",
+    "motionClip": "PROOF/motion/pare-intro.mp4",
+    "sideBySide": "cook/compare/r01/compare-all.jpg"
+  }
+}
