@@ -154,9 +154,11 @@ async function main() {
     await motionPage.waitForTimeout(700);
     await motionPage.screenshot({ path: path.join(ROOT, 'PROOF', 'desktop', 'pare-1440-hero.png') });
     for (const [id, file] of [
+      ['demos', 'pare-1440-demos.png'],
       ['estudio', 'pare-1440-studio.png'],
       ['proceso', 'pare-1440-proceso.png'],
       ['herramientas', 'pare-1440-herramientas.png'],
+      ['acceso', 'pare-1440-acceso.png'],
     ]) {
       await motionPage.evaluate((targetId) => {
         const el = document.getElementById(targetId);
