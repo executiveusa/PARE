@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { motion, MotionConfig } from 'motion/react';
-import { ArrowRight, ArrowUpRight, Check, Layers, Menu, Sliders, Sparkles, Terminal, X } from 'lucide-react';
+import { motion, MotionConfig, useScroll, useSpring } from 'motion/react';
+import { ArrowRight, ArrowUpRight, Check, Copy, Layers, Menu, Sliders, Sparkles, Terminal, X } from 'lucide-react';
 import {
   PARE_COPY,
   PARE_DELIVERABLES,
@@ -28,6 +28,21 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
   const [dsTab, setDsTab] = useState<'tokens' | 'rules' | 'preview'>('tokens');
   const [refineView, setRefineView] = useState<'before' | 'after'>('after');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [legalDialog, setLegalDialog] = useState<'privacy' | 'terms' | null>(null);
+  const [copiedCmdId, setCopiedCmdId] = useState<string | null>(null);
+
+  const { scrollYProgress } = useScroll();
+  const scrollScaleX = useSpring(scrollYProgress, { stiffness: 180, damping: 28, restDelta: 0.001 });
+
+  const handleCopyCommand = (id: string, cmd: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(cmd);
+    }
+    setCopiedCmdId(id);
+    window.setTimeout(() => {
+      setCopiedCmdId((cur) => (cur === id ? null : cur));
+    }, 1800);
+  };
 
   const activeStage = PARE_WORKFLOW_STAGES[activeStageIdx] ?? PARE_WORKFLOW_STAGES[0]!;
 
@@ -91,6 +106,7 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
               </a>
             </div>
           </div>
+          <motion.div className="pare-scroll-bar" style={{ scaleX: scrollScaleX }} aria-hidden="true" />
         </header>
 
         {mobileMenuOpen && (
@@ -654,8 +670,28 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
 
                     {tool.command && (
                       <div className="pare-code-chip" aria-label={tool.command}>
-                        <Terminal size={13} style={{ display: 'inline', marginRight: '8px', verticalAlign: '-2px' }} aria-hidden="true" />
-                        {tool.command}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <Terminal size={13} style={{ display: 'inline', marginRight: '8px', verticalAlign: '-2px' }} aria-hidden="true" />
+                          {tool.command}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyCommand(tool.id, tool.command!)}
+                          className="pare-copy-btn"
+                          aria-label={isEn ? `Copy ${tool.name} command` : `Copiar comando de ${tool.name}`}
+                        >
+                          {copiedCmdId === tool.id ? (
+                            <>
+                              <Check size={13} aria-hidden="true" />
+                              {isEn ? 'Copied' : 'Copiado'}
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} aria-hidden="true" />
+                              {isEn ? 'Copy' : 'Copiar'}
+                            </>
+                          )}
+                        </button>
                       </div>
                     )}
 
@@ -733,12 +769,22 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
                 <a href="/settings" onClick={(e) => handleStudioNav(e, '/settings')} className="pare-nav-link">
                   {t.footer.help}
                 </a>
-                <a href="#herramientas" className="pare-nav-link">
+                <button
+                  type="button"
+                  onClick={() => setLegalDialog('privacy')}
+                  className="pare-nav-link"
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit' }}
+                >
                   {t.footer.privacy}
-                </a>
-                <a href="#inicio" className="pare-nav-link">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegalDialog('terms')}
+                  className="pare-nav-link"
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit' }}
+                >
                   {t.footer.terms}
-                </a>
+                </button>
               </div>
             </div>
 
@@ -750,6 +796,66 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
             </div>
           </div>
         </footer>
+
+        {legalDialog && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={legalDialog === 'privacy' ? t.footer.privacy : t.footer.terms}
+            onClick={() => setLegalDialog(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 150,
+              background: 'rgba(20, 20, 19, 0.56)',
+              backdropFilter: 'blur(6px)',
+              display: 'grid',
+              placeItems: 'center',
+              padding: '24px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 'min(540px, 100%)',
+                borderRadius: '28px',
+                background: 'var(--pare-paper)',
+                border: '1px solid var(--pare-line-strong)',
+                padding: '32px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '16px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                <h2 style={{ margin: 0, fontFamily: 'var(--pare-font-display)', fontSize: '24px', fontWeight: 600 }}>
+                  {legalDialog === 'privacy' ? t.footer.privacy : t.footer.terms}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setLegalDialog(null)}
+                  className="pare-circle-btn"
+                  aria-label={isEn ? 'Close dialog' : 'Cerrar ventana'}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+              {legalDialog === 'privacy' ? (
+                <p style={{ margin: 0, fontSize: '15px', lineHeight: 1.65, color: 'var(--pare-muted)' }}>
+                  {isEn
+                    ? 'PARÉ runs local-first over your authorized Open Design server. Projects, design systems, and generated files remain on owner-controlled infrastructure. Language preferences are stored only in your browser localStorage.'
+                    : 'PARÉ opera con prioridad local sobre tu servidor autorizado de Open Design. Tus proyectos, sistemas de diseño y archivos generados permanecen en infraestructura controlada por el propietario. Tu preferencia de idioma se guarda únicamente en el almacenamiento local de tu navegador.'}
+                </p>
+              ) : (
+                <p style={{ margin: 0, fontSize: '15px', lineHeight: 1.65, color: 'var(--pare-muted)' }}>
+                  {isEn
+                    ? 'PARÉ is a Spanish-first studio distribution built on Open Design (Apache-2.0 License). All upstream Open Design copyrights, notices, and Apache-2.0 terms remain intact. You retain ownership of every design artifact you create.'
+                    : 'PARÉ es una distribución de estudio en español construida sobre Open Design bajo licencia Apache-2.0. Todos los avisos, derechos y términos de Apache-2.0 del proyecto original se conservan íntegros. Tú conservas la propiedad de cada diseño que creas.'}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </MotionConfig>
   );

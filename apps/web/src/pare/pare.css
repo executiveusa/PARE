@@ -4,22 +4,6 @@
    ========================================================================== */
 
 @font-face {
-  font-family: 'Albert Sans Local';
-  src: url('/fonts/AlbertSans-VariableFont_wght.ttf') format('truetype');
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Albert Sans Local';
-  src: url('/fonts/AlbertSans-Italic-VariableFont_wght.ttf') format('truetype');
-  font-weight: 100 900;
-  font-style: italic;
-  font-display: swap;
-}
-
-@font-face {
   font-family: 'Jidu Mono Local';
   src: url('/fonts/JiduMonoPro-Regular.otf') format('opentype');
   font-weight: 400;
@@ -44,8 +28,8 @@
   --pare-accent-soft: rgba(184, 74, 39, 0.12);
   --pare-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --pare-font-display: 'Bricolage Grotesque', 'Albert Sans Local', -apple-system, BlinkMacSystemFont, sans-serif;
-  --pare-font-body: 'Albert Sans Local', -apple-system, BlinkMacSystemFont, sans-serif;
+  --pare-font-display: 'Bricolage Grotesque', 'Albert Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --pare-font-body: 'Albert Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   --pare-font-mono: 'Jidu Mono Local', 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 
   background-color: var(--pare-paper);
@@ -743,15 +727,52 @@
   flex-shrink: 0;
 }
 
+.pare-scroll-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--pare-accent);
+  transform-origin: 0% 50%;
+  pointer-events: none;
+}
+
 .pare-code-chip {
   font-family: var(--pare-font-mono);
   font-size: 12.5px;
-  padding: 10px 16px;
+  padding: 8px 10px 8px 16px;
   border-radius: 14px;
   background: var(--pare-paper);
   border: 1px solid var(--pare-line);
   color: var(--pare-ink);
-  overflow-x: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pare-copy-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--pare-line-strong);
+  background: var(--pare-surface);
+  color: var(--pare-ink);
+  font-family: var(--pare-font-body);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.18s var(--pare-ease), border-color 0.18s var(--pare-ease), color 0.18s var(--pare-ease);
+}
+
+.pare-copy-btn:hover {
+  border-color: var(--pare-accent);
+  color: var(--pare-accent);
 }
 
 /* Saint-Exupéry Quote Moment */
