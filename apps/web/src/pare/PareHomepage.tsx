@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { motion, MotionConfig } from 'motion/react';
-import { ArrowRight, ArrowUpRight, Check, Layers, Menu, Sliders, Sparkles, Terminal, X } from 'lucide-react';
+import { motion, MotionConfig, useScroll, useSpring } from 'motion/react';
+import { ArrowRight, ArrowUpRight, Check, Copy, Layers, Menu, Sliders, Sparkles, Terminal, X } from 'lucide-react';
 import {
   PARE_COPY,
   PARE_DELIVERABLES,
@@ -11,6 +11,7 @@ import {
   type PareLocale,
 } from './brand';
 import { PareCrosswordIntro } from './PareCrosswordIntro';
+import { PareHyperframesDemo } from './PareHyperframesDemo';
 
 const REVEAL_EASE = [0.22, 1, 0.36, 1] as const;
 
@@ -28,6 +29,22 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
   const [dsTab, setDsTab] = useState<'tokens' | 'rules' | 'preview'>('tokens');
   const [refineView, setRefineView] = useState<'before' | 'after'>('after');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [legalDialog, setLegalDialog] = useState<'privacy' | 'terms' | null>(null);
+  const [copiedCmdId, setCopiedCmdId] = useState<string | null>(null);
+  const [funnelTrack, setFunnelTrack] = useState<'studio' | 'independent' | 'inhouse'>('studio');
+
+  const { scrollYProgress } = useScroll();
+  const scrollScaleX = useSpring(scrollYProgress, { stiffness: 180, damping: 28, restDelta: 0.001 });
+
+  const handleCopyCommand = (id: string, cmd: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(cmd);
+    }
+    setCopiedCmdId(id);
+    window.setTimeout(() => {
+      setCopiedCmdId((cur) => (cur === id ? null : cur));
+    }, 1800);
+  };
 
   const activeStage = PARE_WORKFLOW_STAGES[activeStageIdx] ?? PARE_WORKFLOW_STAGES[0]!;
 
@@ -91,6 +108,7 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
               </a>
             </div>
           </div>
+          <motion.div className="pare-scroll-bar" style={{ scaleX: scrollScaleX }} aria-hidden="true" />
         </header>
 
         {mobileMenuOpen && (
@@ -118,6 +136,30 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
           <div id="inicio">
             <PareCrosswordIntro locale={locale} studioHref="/projects" />
           </div>
+
+          {/* SECTION: LIVE HYPERFRAMES DEMONSTRATIONS */}
+          <section id="demos" className="pare-section pare-band-paper">
+            <div className="pare-wrap">
+              <motion.div
+                className="pare-section-head"
+                initial={{ opacity: 0, y: 18 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.25 }}
+                transition={{ duration: 0.65, ease: REVEAL_EASE }}
+              >
+                <h2 className="pare-h2">
+                  {isEn ? 'See PARÉ work in real time.' : 'Ve cómo trabaja PARÉ en vivo.'}
+                </h2>
+                <p className="pare-lead">
+                  {isEn
+                    ? 'Interactive HyperFrames sequences showing real Spanish briefs, directed edits, living brand systems, and clean client handoffs.'
+                    : 'Secuencias interactivas con HyperFrames: del brief en español a la revisión en lienzo, sistemas de marca vivos y entrega lista para cliente.'}
+                </p>
+              </motion.div>
+
+              <PareHyperframesDemo locale={locale} onEnterStudio={onEnterStudio} />
+            </div>
+          </section>
 
           {/* SECTION: THE STUDIO (Stone tonal shift) */}
           <section id="estudio" className="pare-section pare-band-stone">
@@ -654,8 +696,28 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
 
                     {tool.command && (
                       <div className="pare-code-chip" aria-label={tool.command}>
-                        <Terminal size={13} style={{ display: 'inline', marginRight: '8px', verticalAlign: '-2px' }} aria-hidden="true" />
-                        {tool.command}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <Terminal size={13} style={{ display: 'inline', marginRight: '8px', verticalAlign: '-2px' }} aria-hidden="true" />
+                          {tool.command}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyCommand(tool.id, tool.command!)}
+                          className="pare-copy-btn"
+                          aria-label={isEn ? `Copy ${tool.name} command` : `Copiar comando de ${tool.name}`}
+                        >
+                          {copiedCmdId === tool.id ? (
+                            <>
+                              <Check size={13} aria-hidden="true" />
+                              {isEn ? 'Copied' : 'Copiado'}
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} aria-hidden="true" />
+                              {isEn ? 'Copy' : 'Copiar'}
+                            </>
+                          )}
+                        </button>
                       </div>
                     )}
 
@@ -684,28 +746,91 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
             </div>
           </section>
 
-          {/* SECTION: FINAL ACTION (Paper tonal shift) */}
-          <section className="pare-section pare-band-paper">
-            <div className="pare-wrap" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '20px' }}>
+          {/* SECTION: SELF-QUALIFYING INBOUND DESIGN FUNNEL & FINAL ACTION (Paper tonal shift) */}
+          <section id="acceso" className="pare-section pare-band-paper">
+            <div className="pare-wrap" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '24px' }}>
               <h2 className="pare-h2">{t.finalCta.heading}</h2>
-              <p className="pare-lead">{t.finalCta.body}</p>
-              <div className="pare-hero-ctas">
-                <a
-                  href="/projects"
-                  onClick={(e) => handleStudioNav(e, '/projects')}
-                  className="pare-btn-primary pare-btn-primary-lg"
+              <p className="pare-lead">
+                {isEn
+                  ? 'Built for studios, art directors, and in-house teams delivering real client work. Pick how you plan to use PARÉ.'
+                  : 'Pensado para estudios, directores de arte y equipos internos que entregan trabajo real a clientes. Elige cómo vas a usar PARÉ.'}
+              </p>
+
+              <div className="pare-funnel-card">
+                <div className="pare-funnel-tracks" role="group" aria-label={isEn ? 'Select your studio profile' : 'Selecciona tu perfil de uso'}>
+                  {[
+                    {
+                      id: 'studio' as const,
+                      title: isEn ? 'Design studio / Agency' : 'Estudio o agencia',
+                      desc: isEn ? 'Client sites, decks & brand systems' : 'Sitios, decks y sistemas para clientes',
+                    },
+                    {
+                      id: 'independent' as const,
+                      title: isEn ? 'Independent director' : 'Diseñador independiente',
+                      desc: isEn ? 'Ship agency-grade work solo' : 'Entregas de agencia sin equipo extra',
+                    },
+                    {
+                      id: 'inhouse' as const,
+                      title: isEn ? 'In-house / Own server' : 'En casa / Servidor propio',
+                      desc: isEn ? 'Sovereign studio + Claude & Codex MCP' : 'Estudio propio + MCP con Claude y Codex',
+                    },
+                  ].map((track) => (
+                    <button
+                      key={track.id}
+                      type="button"
+                      aria-pressed={funnelTrack === track.id}
+                      className="pare-funnel-track"
+                      onClick={() => setFunnelTrack(track.id)}
+                    >
+                      <span style={{ fontFamily: 'var(--pare-font-display)', fontSize: '16px', fontWeight: 600 }}>
+                        {track.title}
+                      </span>
+                      <span style={{ fontSize: '13px', color: 'var(--pare-muted)', lineHeight: 1.45 }}>
+                        {track.desc}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '16px',
+                    paddingTop: '16px',
+                    borderTop: '1px solid var(--pare-line)',
+                  }}
                 >
-                  {t.finalCta.primaryCta}
-                  <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
-                </a>
-                <a
-                  href="/integrations"
-                  onClick={(e) => handleStudioNav(e, '/integrations')}
-                  className="pare-btn-secondary pare-btn-secondary-lg"
-                >
-                  {t.finalCta.secondaryCta}
-                  <ArrowUpRight size={17} strokeWidth={2} aria-hidden="true" />
-                </a>
+                  <div style={{ maxWidth: '46ch', fontSize: '14px', lineHeight: 1.55, color: 'var(--pare-muted)' }}>
+                    {funnelTrack === 'inhouse'
+                      ? (isEn
+                          ? 'Open the upgraded Open Design 0.27.4 Studio directly on your connected server and link Claude or Codex via MCP.'
+                          : 'Abre directamente el estudio Open Design 0.27.4 sobre tu servidor conectado y enlaza Claude o Codex vía MCP.')
+                      : (isEn
+                          ? 'Founding Cohort (Mexico & LATAM): hosted Spanish-first Studio, curated DESIGN.md starter systems, and direct onboarding for teams ready to ship.'
+                          : 'Cohorte Fundadores (México y LATAM): estudio hospedado en español, sistemas DESIGN.md curados e integración directa para equipos listos para entregar.')}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
+                    <a
+                      href="/projects"
+                      onClick={(e) => handleStudioNav(e, '/projects')}
+                      className="pare-btn-primary pare-btn-primary-lg"
+                    >
+                      {t.finalCta.primaryCta}
+                      <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
+                    </a>
+                    <a
+                      href="/integrations"
+                      onClick={(e) => handleStudioNav(e, '/integrations')}
+                      className="pare-btn-secondary pare-btn-secondary-lg"
+                    >
+                      {t.finalCta.secondaryCta}
+                      <ArrowUpRight size={17} strokeWidth={2} aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -733,12 +858,22 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
                 <a href="/settings" onClick={(e) => handleStudioNav(e, '/settings')} className="pare-nav-link">
                   {t.footer.help}
                 </a>
-                <a href="#herramientas" className="pare-nav-link">
+                <button
+                  type="button"
+                  onClick={() => setLegalDialog('privacy')}
+                  className="pare-nav-link"
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit' }}
+                >
                   {t.footer.privacy}
-                </a>
-                <a href="#inicio" className="pare-nav-link">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegalDialog('terms')}
+                  className="pare-nav-link"
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', font: 'inherit' }}
+                >
                   {t.footer.terms}
-                </a>
+                </button>
               </div>
             </div>
 
@@ -750,6 +885,66 @@ export function PareHomepage({ locale, onToggleLocale, onEnterStudio }: PareHome
             </div>
           </div>
         </footer>
+
+        {legalDialog && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={legalDialog === 'privacy' ? t.footer.privacy : t.footer.terms}
+            onClick={() => setLegalDialog(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 150,
+              background: 'rgba(20, 20, 19, 0.56)',
+              backdropFilter: 'blur(6px)',
+              display: 'grid',
+              placeItems: 'center',
+              padding: '24px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 'min(540px, 100%)',
+                borderRadius: '28px',
+                background: 'var(--pare-paper)',
+                border: '1px solid var(--pare-line-strong)',
+                padding: '32px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '16px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                <h2 style={{ margin: 0, fontFamily: 'var(--pare-font-display)', fontSize: '24px', fontWeight: 600 }}>
+                  {legalDialog === 'privacy' ? t.footer.privacy : t.footer.terms}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setLegalDialog(null)}
+                  className="pare-circle-btn"
+                  aria-label={isEn ? 'Close dialog' : 'Cerrar ventana'}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+              {legalDialog === 'privacy' ? (
+                <p style={{ margin: 0, fontSize: '15px', lineHeight: 1.65, color: 'var(--pare-muted)' }}>
+                  {isEn
+                    ? 'PARÉ runs local-first over your authorized Open Design server. Projects, design systems, and generated files remain on owner-controlled infrastructure. Language preferences are stored only in your browser localStorage.'
+                    : 'PARÉ opera con prioridad local sobre tu servidor autorizado de Open Design. Tus proyectos, sistemas de diseño y archivos generados permanecen en infraestructura controlada por el propietario. Tu preferencia de idioma se guarda únicamente en el almacenamiento local de tu navegador.'}
+                </p>
+              ) : (
+                <p style={{ margin: 0, fontSize: '15px', lineHeight: 1.65, color: 'var(--pare-muted)' }}>
+                  {isEn
+                    ? 'PARÉ is a Spanish-first studio distribution built on Open Design (Apache-2.0 License). All upstream Open Design copyrights, notices, and Apache-2.0 terms remain intact. You retain ownership of every design artifact you create.'
+                    : 'PARÉ es una distribución de estudio en español construida sobre Open Design bajo licencia Apache-2.0. Todos los avisos, derechos y términos de Apache-2.0 del proyecto original se conservan íntegros. Tú conservas la propiedad de cada diseño que creas.'}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </MotionConfig>
   );

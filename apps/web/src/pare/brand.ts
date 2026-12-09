@@ -69,7 +69,7 @@ export const PARE_DELIVERABLES: PareDeliverable[] = [
       es: 'Tablas, métricas y controles sin saturación visual ni tarjetas repetitivas.',
       en: 'Tables, metrics, and controls without visual clutter or repetitive cards.',
     },
-    image: '/community-templates/dashboard.webp',
+    image: '/community-templates/kanban-board.webp',
     aspect: 'wide',
   },
   {
@@ -147,10 +147,10 @@ export const PARE_WORKFLOW_STAGES: PareWorkflowStage[] = [
       en: 'The Studio builds real files and opens them immediately in a sandboxed preview.',
     },
     promptSample: {
-      es: 'Generando panel operativo, tokens de color y componentes interactivos en vista previa…',
-      en: 'Generating operational dashboard, color tokens, and interactive components in live preview…',
+      es: 'Generando proyecto en vivo, tokens de color y componentes interactivos en vista previa…',
+      en: 'Generating live project, color tokens, and interactive components in live preview…',
     },
-    image: '/community-templates/dashboard.webp',
+    image: '/pare-studio-live.webp',
     statusTag: { es: 'Vista previa viva', en: 'Live preview' },
   },
   {

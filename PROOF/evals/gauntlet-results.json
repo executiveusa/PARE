@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-12-03T21:32:30.500Z",
-  "url": "http://127.0.0.1:52204",
+  "timestamp": "2026-12-08T09:53:41.511Z",
+  "url": "http://127.0.0.1:57385",
   "evals": {
     "EVAL_03_motion_duration": {
       "pass": true,
-      "lockSeconds": 5.6,
-      "copyRevealSeconds": 5.85
+      "lockSeconds": 6.4,
+      "copyRevealSeconds": 6.65
     },
     "EVAL_04_whole_field_motion": {
       "pass": true,
@@ -72,7 +72,7 @@
     "EVAL_06_reduced_motion": {
       "pass": true,
       "rmState": {
-        "elapsed": 6.35,
+        "elapsed": 7.15,
         "resolved": true,
         "copyVisible": true,
         "tileCount": 36

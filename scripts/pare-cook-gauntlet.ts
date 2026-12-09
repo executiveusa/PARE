@@ -99,7 +99,7 @@ async function main() {
     await motionPage.goto(url, { waitUntil: 'networkidle' });
     await motionPage.waitForSelector('[data-testid="pare-crossword-field"]');
 
-    const timestamps = [0.0, 0.55, 1.5, 2.5, 3.65, 4.8, 5.6, 6.35];
+    const timestamps = [0.0, 0.55, 1.8, 3.2, 4.5, 5.5, 6.4, 7.15];
     const tileTelemetry = [];
 
     for (const sec of timestamps) {
@@ -127,17 +127,17 @@ async function main() {
       tileTelemetry.push({ sec, ...sample });
     }
 
-    // Verify whole-field motion: compare t=0.00 vs t=1.50 vs t=2.50 transforms
+    // Verify whole-field motion: compare t=0.00 vs t=1.80 vs t=3.20 transforms
     const t0 = tileTelemetry[0].nonFocalTransforms;
-    const t15 = tileTelemetry[2].nonFocalTransforms;
-    const movedCount = t0.filter((item, idx) => item.transform !== t15[idx]?.transform).length;
-    const rotatedCount = t15.filter((item) => /rotate[XYZ]\((?!0\.0deg)/.test(item.transform)).length;
+    const t18 = tileTelemetry[2].nonFocalTransforms;
+    const movedCount = t0.filter((item, idx) => item.transform !== t18[idx]?.transform).length;
+    const rotatedCount = t18.filter((item) => /rotate[XYZ]\((?!0\.0deg)/.test(item.transform)).length;
     const finalFocal = tileTelemetry[tileTelemetry.length - 1].focalGlyphs;
 
     results.evals.EVAL_03_motion_duration = {
       pass: tileTelemetry[6].state?.resolved === true && tileTelemetry[5].state?.resolved === false,
-      lockSeconds: 5.6,
-      copyRevealSeconds: 5.85,
+      lockSeconds: 6.4,
+      copyRevealSeconds: 6.65,
     };
     results.evals.EVAL_04_whole_field_motion = {
       pass: movedCount >= 5 && rotatedCount >= 4,
@@ -154,9 +154,11 @@ async function main() {
     await motionPage.waitForTimeout(700);
     await motionPage.screenshot({ path: path.join(ROOT, 'PROOF', 'desktop', 'pare-1440-hero.png') });
     for (const [id, file] of [
+      ['demos', 'pare-1440-demos.png'],
       ['estudio', 'pare-1440-studio.png'],
       ['proceso', 'pare-1440-proceso.png'],
       ['herramientas', 'pare-1440-herramientas.png'],
+      ['acceso', 'pare-1440-acceso.png'],
     ]) {
       await motionPage.evaluate((targetId) => {
         const el = document.getElementById(targetId);
@@ -239,7 +241,7 @@ async function main() {
       const ctx = await browser.newContext({ viewport: { width: bp.w, height: bp.h } });
       const p = await ctx.newPage();
       await p.goto(url, { waitUntil: 'networkidle' });
-      await p.evaluate(() => window.__PARE_INTRO_SEEK__?.(6.35));
+      await p.evaluate(() => window.__PARE_INTRO_SEEK__?.(7.15));
       await p.waitForTimeout(700);
       await p.screenshot({ path: path.join(ROOT, 'PROOF', bp.dir, `pare-${bp.name}-hero.png`) });
       await p.screenshot({ path: path.join(ROOT, 'PROOF', bp.dir, `pare-${bp.name}-full.png`), fullPage: true });
@@ -278,7 +280,8 @@ async function main() {
     });
     const rmPage = await rmCtx.newPage();
     await rmPage.goto(url, { waitUntil: 'networkidle' });
-    await rmPage.waitForTimeout(100);
+    await rmPage.waitForSelector('[data-testid="pare-crossword-field"]');
+    await rmPage.waitForTimeout(250);
     const rmState = await rmPage.evaluate(() => window.__PARE_INTRO_STATE__?.());
     results.evals.EVAL_06_reduced_motion = {
       pass: rmState?.resolved === true && rmState?.copyVisible === true,
@@ -345,7 +348,7 @@ async function main() {
     });
     const videoPage = await videoCtx.newPage();
     await videoPage.goto(url, { waitUntil: 'networkidle' });
-    await videoPage.waitForTimeout(6600);
+    await videoPage.waitForTimeout(7400);
     const videoPath = await videoPage.video()?.path();
     await videoCtx.close();
     if (videoPath && fs.existsSync(videoPath)) {

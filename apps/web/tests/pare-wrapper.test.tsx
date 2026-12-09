@@ -39,14 +39,18 @@ describe('PARÉ Spanish-first locale & wrapper', () => {
     expect(detectInitialLocale()).toBe('en');
   });
 
-  it('renders 36 desktop tiles and resolves to P, A, R, É on seek(5.60)', () => {
+  it('renders 36 desktop tiles, stays active at 5.50s, and resolves to P, A, R, É at 6.40s', () => {
     render(<PareCrosswordIntro locale="es-MX" />);
     const field = screen.getByTestId('pare-crossword-field');
     const tiles = field.querySelectorAll('.pare-cw-tile');
     expect(tiles.length).toBe(36);
 
-    // Seek to 5.60s lock
-    window.__PARE_INTRO_SEEK__?.(5.6);
+    // Must not settle prematurely
+    window.__PARE_INTRO_SEEK__?.(5.5);
+    expect(window.__PARE_INTRO_STATE__?.().resolved).toBe(false);
+
+    // Seek to 6.40s lock
+    window.__PARE_INTRO_SEEK__?.(6.4);
     const focalTiles = Array.from(field.querySelectorAll('.pare-cw-tile[data-focal="true"]'));
     expect(focalTiles.map((el) => el.textContent)).toEqual(['P', 'A', 'R', 'É']);
     expect(window.__PARE_INTRO_STATE__?.().resolved).toBe(true);

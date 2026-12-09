@@ -6,22 +6,21 @@ import { PARE_COPY, type PareLocale } from './brand';
 
 // ============================================================================
 // PARÉ — KINETIC CROSSWORD INTRO ("THE REDUCTION INSTRUMENT")
-// Exact deterministic timeline:
-//   0.00–0.55s : INITIAL FIELD (structured 36-tile desktop / 20-tile mobile grid)
-//   0.55–2.10s : DISRUPTION (physical X/Y swaps, 3D rotateX/Y/Z, glyph changes)
-//   2.10–3.65s : ACTIVE SEARCH (peak motion, brief Spanish words IDEA/ARTE/FORMA/DISEÑO/CREAR)
-//   3.65–4.80s : REDUCTION (non-focal tiles drift away & dissolve; focal tiles detach)
-//   4.80–5.60s : FINAL ALIGNMENT (P, A, R, É converge with staggered optical lock)
-//   5.60–6.00s : BRAND HOLD (still, authoritative PARÉ lock)
-//   5.85–6.35s : COPY REVEAL (headline, support, CTA enter cleanly)
+// Extended, fluid deterministic timeline (no grid snap-back, 1:1 sharp final lock):
+//   0.00–0.50s : INITIAL FIELD (36 desktop / 20 mobile tactile letter tiles)
+//   0.50–2.60s : EXTENDED DISRUPTION (physical X/Y swaps, independent 3D rotateX/Y/Z, glyph cycling)
+//   2.60–4.60s : EXTENDED ACTIVE SEARCH (continuous organic drift + brief Spanish words IDEA/ARTE/FORMA/DISEÑO/CREAR)
+//   4.60–5.70s : FLUID REDUCTION (continuous outward dissolve from live positions; focal tiles detach & arc)
+//   5.70–6.40s : RAZOR-SHARP ALIGNMENT (P, A, R, É converge to native 1:1 scale(1) optical lock)
+//   6.40–6.80s : BRAND HOLD (still, authoritative PARÉ lock)
+//   6.65–7.15s : COPY REVEAL (headline, support, CTA enter cleanly)
 // ============================================================================
 
-const LOCK_TIME_S = 5.6;
-const COPY_REVEAL_S = 5.85;
-const COMPLETE_TIME_S = 6.35;
+const LOCK_TIME_S = 6.4;
+const COPY_REVEAL_S = 6.65;
+const COMPLETE_TIME_S = 7.15;
 
 const SPANISH_ALPHABET = 'ABCDEÉFGHIÍJKLMNÑOÓPQRSTUÚVWXYZ';
-
 const INTERMEDIATE_WORDS = ['IDEA', 'ARTE', 'FORMA', 'DISEÑO', 'CREAR'] as const;
 
 interface TileSpec {
@@ -38,6 +37,9 @@ interface TileSpec {
   phaseOffset: number;
   rotAxis: 'x' | 'y' | 'z';
   rotSign: number;
+  orbitFreq: number;
+  orbitAmpX: number;
+  orbitAmpY: number;
   driftAngle: number;
   driftDist: number;
   wordSlot?: { wordIdx: number; char: string; col: number; row: number };
@@ -78,11 +80,10 @@ function buildFieldSpecs(isMobile: boolean): { cols: number; rows: number; tiles
   const count = cols * rows; // 36 desktop, 20 mobile
   const rng = mulberry32(isMobile ? 20261203 : 19430406);
 
-  // Focal tiles start dispersed across the grid so they visibly travel to converge.
+  // Dispersed starting slots so P, A, R, É visibly travel across the field
   const focalStartIndices = isMobile ? [1, 8, 12, 18] : [2, 15, 20, 33];
   const focalChars = ['P', 'A', 'R', 'É'];
 
-  // Deterministic permutation for disruption swaps
   const swapTargets = Array.from({ length: count }, (_, i) => i);
   for (let i = count - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -91,7 +92,6 @@ function buildFieldSpecs(isMobile: boolean): { cols: number; rows: number; tiles
     swapTargets[j] = tmp;
   }
 
-  // Deterministic permutation for active-search coordinates
   const searchTargets = Array.from({ length: count }, (_, i) => i);
   for (let i = count - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -134,17 +134,19 @@ function buildFieldSpecs(isMobile: boolean): { cols: number; rows: number; tiles
       phaseOffset: rng() * 0.35,
       rotAxis: axes[i % 3] ?? 'x',
       rotSign: i % 2 === 0 ? 1 : -1,
+      orbitFreq: 1.8 + rng() * 1.6,
+      orbitAmpX: (isMobile ? 10 : 18) * (0.6 + rng() * 0.8),
+      orbitAmpY: (isMobile ? 9 : 16) * (0.6 + rng() * 0.8),
       driftAngle: baseAngle + (rng() - 0.5) * 0.45,
-      driftDist: 1.35 + rng() * 1.15,
+      driftDist: 1.4 + rng() * 1.15,
     });
   }
 
-  // Assign a subset of non-focal tiles to briefly form Spanish words during Active Search (2.10–3.65s)
   const nonFocal = tiles.filter((t) => t.focalIndex < 0);
   const wordsToPlace = isMobile ? ['IDEA', 'ARTE', 'CREAR'] : INTERMEDIATE_WORDS;
   let cursor = 0;
   wordsToPlace.forEach((word, wIdx) => {
-    const targetRow = (wIdx % 2 === 0 ? 1 : 2);
+    const targetRow = wIdx % 2 === 0 ? 1 : 2;
     const startC = Math.max(0, Math.floor((cols - word.length) / 2));
     for (let c = 0; c < word.length; c++) {
       const tile = nonFocal[cursor % nonFocal.length];
@@ -201,7 +203,6 @@ export function PareCrosswordIntro({ locale, studioHref = '/projects' }: PareCro
 
   const field = useMemo(() => buildFieldSpecs(isMobile), [isMobile]);
 
-  // Detect mobile viewport & prefers-reduced-motion
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mqMobile = window.matchMedia('(max-width: 639px)');
@@ -244,27 +245,40 @@ export function PareCrosswordIntro({ locale, studioHref = '/projects' }: PareCro
       const gridOffsetX = (boxW - (tileSize * cols + cellGap * (cols - 1))) / 2;
       const gridOffsetY = (boxH - (tileSize * rows + cellGap * (rows - 1))) / 2;
 
-      // Final PARÉ lock geometry: 4 centered tiles with generous optical spacing
-      const finalScale = isMobile ? 1.24 : 1.48;
-      const finalGap = tileSize * finalScale + (isMobile ? 12 : 20);
-      const finalCenterY = boxH / 2 - tileSize / 2;
-      const finalOriginX = boxW / 2 - (finalGap * 3) / 2 - tileSize / 2;
+      // Focal tiles render at native final pixel size (so final lock is 1:1 scale(1) — zero blur!)
+      const finalRatio = isMobile ? 1.24 : 1.48;
+      const focalNativeSize = tileSize * finalRatio;
+      const focalGridScale = 1 / finalRatio;
+      const finalGap = focalNativeSize + (isMobile ? 12 : 20);
+      const finalCenterY = boxH / 2 - focalNativeSize / 2;
+      const finalOriginX = boxW / 2 - (finalGap * 3) / 2 - focalNativeSize / 2;
 
-      // Active intermediate word index during 2.10–3.65s
-      const searchWindow = t >= 2.1 && t <= 3.65;
-      const activeWordIdx = searchWindow ? Math.floor(((t - 2.1) / 1.55) * (isMobile ? 3 : 5)) : -1;
+      // Active intermediate Spanish word index during Extended Active Search (2.60–4.60s)
+      const searchWindow = t >= 2.6 && t < 4.6;
+      const activeWordIdx = searchWindow ? Math.floor(((t - 2.6) / 2.0) * (isMobile ? 3 : 5)) : -1;
 
       for (let i = 0; i < tiles.length; i++) {
         const el = tileRefs.current[i];
         const spec = tiles[i];
         if (!el || !spec) continue;
 
-        const startX = gridOffsetX + spec.startCol * (tileSize + cellGap);
-        const startY = gridOffsetY + spec.startRow * (tileSize + cellGap);
-        const swapX = gridOffsetX + spec.swapCol * (tileSize + cellGap);
-        const swapY = gridOffsetY + spec.swapRow * (tileSize + cellGap);
-        const searchX = gridOffsetX + spec.searchCol * (tileSize + cellGap);
-        const searchY = gridOffsetY + spec.searchRow * (tileSize + cellGap);
+        const isFocal = spec.focalIndex >= 0;
+        const ownSize = isFocal ? focalNativeSize : tileSize;
+        const sizeDelta = (tileSize - ownSize) / 2;
+
+        const startX = gridOffsetX + spec.startCol * (tileSize + cellGap) + sizeDelta;
+        const startY = gridOffsetY + spec.startRow * (tileSize + cellGap) + sizeDelta;
+        const swapX = gridOffsetX + spec.swapCol * (tileSize + cellGap) + sizeDelta;
+        const swapY = gridOffsetY + spec.swapRow * (tileSize + cellGap) + sizeDelta;
+        const searchX = gridOffsetX + spec.searchCol * (tileSize + cellGap) + sizeDelta;
+        const searchY = gridOffsetY + spec.searchRow * (tileSize + cellGap) + sizeDelta;
+
+        // Live organic offset at t = 4.60 so Reduction departs smoothly with ZERO grid snap-back
+        const liveOffset = (timeSec: number) => ({
+          ox: Math.cos(timeSec * spec.orbitFreq + spec.id * 0.9) * spec.orbitAmpX,
+          oy: Math.sin(timeSec * (spec.orbitFreq * 1.15) + spec.id * 0.7) * spec.orbitAmpY,
+          wave: Math.sin(timeSec * 3.4 + spec.id * 0.8),
+        });
 
         let x = startX;
         let y = startY;
@@ -272,116 +286,136 @@ export function PareCrosswordIntro({ locale, studioHref = '/projects' }: PareCro
         let rx = 0;
         let ry = 0;
         let rz = 0;
-        let scale = 1;
+        let scale = isFocal ? focalGridScale : 1;
         let opacity = 1;
         let glyph = spec.initialGlyph;
         let wordHighlighted = false;
 
-        if (t < 0.55) {
-          // 0.00–0.55s: INITIAL FIELD — deliberate staggered entrance (immediately visible at t=0)
-          const local = easeOutCubic((t - spec.phaseOffset * 0.35) / 0.36);
-          scale = lerp(0.94, 1, local);
-          opacity = lerp(0.86, 1, local);
+        if (t < 0.5) {
+          // 0.00–0.50s: INITIAL FIELD
+          const local = easeOutCubic((t - spec.phaseOffset * 0.3) / 0.34);
+          scale = (isFocal ? focalGridScale : 1) * lerp(0.94, 1, local);
+          opacity = lerp(0.88, 1, local);
           y = startY + lerp(6, 0, local);
-        } else if (t < 2.1) {
-          // 0.55–2.10s: DISRUPTION — physical grid swaps, independent X/Y/Z rotation, glyph cycling
-          const local = easeInOutCubic((t - 0.55 - spec.phaseOffset * 0.5) / 1.15);
+        } else if (t < 2.6) {
+          // 0.50–2.60s: EXTENDED DISRUPTION — continuous swaps, crossing paths, independent 3D rotations
+          const local = easeInOutCubic((t - 0.5 - spec.phaseOffset * 0.45) / 1.65);
           const arc = Math.sin(local * Math.PI);
-          x = lerp(startX, swapX, local);
-          y = lerp(startY, swapY, local) - arc * (isMobile ? 12 : 18) * spec.rotSign;
-          z = arc * 26;
+          const drift = liveOffset(t);
+          const blend = easeInOutCubic((t - 0.5) / 0.8);
+          x = lerp(startX, swapX, local) + drift.ox * 0.55 * blend;
+          y = lerp(startY, swapY, local) - arc * (isMobile ? 14 : 22) * spec.rotSign + drift.oy * 0.55 * blend;
+          z = arc * 28;
           if (spec.rotAxis === 'x') rx = arc * 165 * spec.rotSign;
           else if (spec.rotAxis === 'y') ry = arc * 165 * spec.rotSign;
-          else rz = arc * 18 * spec.rotSign;
-          const step = Math.floor((t - 0.55) * 6.5 + spec.id * 3);
+          else rz = arc * 22 * spec.rotSign;
+          const step = Math.floor((t - 0.5) * 6.2 + spec.id * 3);
           glyph = SPANISH_ALPHABET.charAt(Math.abs(step) % SPANISH_ALPHABET.length) || 'P';
-        } else if (t < 3.65) {
-          // 2.10–3.65s: ACTIVE SEARCH — peak motion, Spanish creative words surface briefly
-          const local = easeInOutCubic((t - 2.1) / 1.55);
-          const wave = Math.sin((t * 4.2 + spec.id * 0.7));
+        } else if (t < 4.6) {
+          // 2.60–4.60s: EXTENDED ACTIVE SEARCH — fluid continuous motion (never snaps back to rigid grid)
+          const local = easeInOutCubic((t - 2.6) / 2.0);
+          const drift = liveOffset(t);
           if (spec.wordSlot && spec.wordSlot.wordIdx === activeWordIdx) {
-            const wx = gridOffsetX + spec.wordSlot.col * (tileSize + cellGap);
-            const wy = gridOffsetY + spec.wordSlot.row * (tileSize + cellGap);
-            x = lerp(swapX, wx, easeOutCubic((t - 2.1) * 2.5));
-            y = lerp(swapY, wy, easeOutCubic((t - 2.1) * 2.5));
+            const wx = gridOffsetX + spec.wordSlot.col * (tileSize + cellGap) + sizeDelta;
+            const wy = gridOffsetY + spec.wordSlot.row * (tileSize + cellGap) + sizeDelta;
+            const slotLocal = easeOutCubic(((t - 2.6) % (2.0 / (isMobile ? 3 : 5))) * 4.5);
+            x = lerp(lerp(swapX, searchX, local) + drift.ox, wx, slotLocal);
+            y = lerp(lerp(swapY, searchY, local) + drift.oy, wy, slotLocal);
             z = 18;
             glyph = spec.wordSlot.char;
             wordHighlighted = true;
           } else {
-            x = lerp(swapX, searchX, local) + Math.cos(t * 3.1 + spec.id) * 8;
-            y = lerp(swapY, searchY, local) + wave * 9;
-            z = wave * 20;
-            if (spec.rotAxis === 'x') rx = wave * 42 * spec.rotSign;
-            else if (spec.rotAxis === 'y') ry = wave * 42 * spec.rotSign;
-            else rz = wave * 12 * spec.rotSign;
-            const step = Math.floor(t * 9 + spec.id * 5);
+            x = lerp(swapX, searchX, local) + drift.ox;
+            y = lerp(swapY, searchY, local) + drift.oy;
+            z = drift.wave * 24;
+            if (spec.rotAxis === 'x') rx = drift.wave * 48 * spec.rotSign;
+            else if (spec.rotAxis === 'y') ry = drift.wave * 48 * spec.rotSign;
+            else rz = drift.wave * 16 * spec.rotSign;
+            const step = Math.floor(t * 8.5 + spec.id * 5);
             glyph = SPANISH_ALPHABET.charAt(Math.abs(step) % SPANISH_ALPHABET.length) || 'A';
           }
-        } else if (t < 4.8) {
-          // 3.65–4.80s: REDUCTION — non-focal tiles drift away and dissolve; focal tiles detach toward center
-          const redP = easeInOutCubic((t - 3.65) / 1.15);
-          if (spec.focalIndex < 0) {
-            const local = easeInOutCubic((t - 3.65 - spec.phaseOffset * 0.35) / 0.88);
-            const dist = spec.driftDist * (isMobile ? 54 : 92) * local;
-            x = searchX + Math.cos(spec.driftAngle) * dist;
-            y = searchY + Math.sin(spec.driftAngle) * dist;
-            z = -36 * local;
-            rz = local * 14 * spec.rotSign;
-            scale = lerp(1, 0.7, local);
+        } else if (t < 5.7) {
+          // 4.60–5.70s: FLUID REDUCTION — departs smoothly from live t=4.60 coordinates (zero stutter!)
+          const endDrift = liveOffset(4.6);
+          const departX = searchX + endDrift.ox;
+          const departY = searchY + endDrift.oy;
+          const redP = easeInOutCubic((t - 4.6) / 1.1);
+
+          if (!isFocal) {
+            const local = easeInOutCubic((t - 4.6 - spec.phaseOffset * 0.28) / 0.9);
+            const dist = spec.driftDist * (isMobile ? 58 : 104) * local;
+            x = departX + Math.cos(spec.driftAngle) * dist;
+            y = departY + Math.sin(spec.driftAngle) * dist;
+            z = -38 * local;
+            rz = (endDrift.wave * 16 + local * 18) * spec.rotSign;
+            scale = lerp(1, 0.68, local);
             opacity = clamp01(1 - local * 1.18);
-            const step = Math.floor(t * 4 + spec.id);
+            const step = Math.floor(t * 4.5 + spec.id);
             glyph = SPANISH_ALPHABET.charAt(Math.abs(step) % SPANISH_ALPHABET.length) || 'R';
           } else {
             const targetX = finalOriginX + spec.focalIndex * finalGap;
-            const approach = easeInOutCubic(redP * 0.68);
-            x = lerp(searchX, targetX, approach);
-            y = lerp(searchY, finalCenterY, approach) - Math.sin(redP * Math.PI) * 14;
-            z = lerp(12, 30, redP);
-            ry = (1 - redP) * 90 * spec.rotSign;
-            scale = lerp(1, finalScale * 0.92, redP);
-            // Keep focal glyphs cycling until final alignment lock begins after 4.90s
+            const approach = easeInOutCubic(redP * 0.72);
+            x = lerp(departX, targetX, approach);
+            y = lerp(departY, finalCenterY, approach) - Math.sin(redP * Math.PI) * 16;
+            z = lerp(14, 24, redP);
+            ry = (1 - redP) * 95 * spec.rotSign;
+            scale = lerp(focalGridScale, 0.92, redP);
+            // Keep cycling until final alignment lock begins so PARÉ doesn't settle prematurely
             glyph = SPANISH_ALPHABET.charAt((Math.floor(t * 7) + spec.id) % SPANISH_ALPHABET.length) || 'A';
           }
         } else {
-          // 4.80–5.60s: FINAL ALIGNMENT -> 5.60s+: BRAND HOLD
-          if (spec.focalIndex < 0) {
+          // 5.70–6.40s: RAZOR-SHARP FINAL ALIGNMENT -> 6.40s+: BRAND HOLD (1:1 native scale(1))
+          const endDrift = liveOffset(4.6);
+          const departX = searchX + endDrift.ox;
+          const departY = searchY + endDrift.oy;
+
+          if (!isFocal) {
             opacity = 0;
             scale = 0.65;
-            x = searchX;
-            y = searchY;
+            x = departX;
+            y = departY;
           } else {
-            const staggerStart = 4.8 + spec.focalIndex * 0.14; // 4.80, 4.94, 5.08, 5.22 -> locked by 5.60
-            const lockP = easeOutCubic((t - staggerStart) / 0.38);
+            const staggerStart = 5.7 + spec.focalIndex * 0.14; // 5.70, 5.84, 5.98, 6.12 -> locked by 6.40
+            const lockP = easeOutCubic((t - staggerStart) / 0.28);
             const targetX = finalOriginX + spec.focalIndex * finalGap;
-            const preX = lerp(searchX, targetX, 0.68);
-            const preY = lerp(searchY, finalCenterY, 0.68);
+            const preX = lerp(departX, targetX, 0.72);
+            const preY = lerp(departY, finalCenterY, 0.72);
             x = lerp(preX, targetX, lockP);
             y = lerp(preY, finalCenterY, lockP);
-            z = lerp(30, 0, lockP);
-            ry = lerp(24 * spec.rotSign, 0, lockP);
+            z = lerp(24, 0, lockP);
+            ry = lerp(20 * spec.rotSign, 0, lockP);
             rx = 0;
             rz = 0;
-            scale = lerp(finalScale * 0.92, finalScale, lockP);
+            scale = lerp(0.92, 1, lockP);
             opacity = 1;
             glyph = lockP > 0.35 ? spec.finalGlyph : (SPANISH_ALPHABET.charAt((Math.floor(t * 7) + spec.id) % SPANISH_ALPHABET.length) || 'A');
           }
         }
 
-        el.style.width = `${tileSize.toFixed(1)}px`;
-        el.style.height = `${tileSize.toFixed(1)}px`;
+        el.style.width = `${ownSize.toFixed(1)}px`;
+        el.style.height = `${ownSize.toFixed(1)}px`;
+        if (isFocal) {
+          el.style.fontSize = `${Math.round(ownSize * 0.38)}px`;
+        }
         el.style.opacity = opacity.toFixed(3);
-        el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, ${z.toFixed(1)}px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg) rotateZ(${rz.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+
+        // Once completely locked (t >= 6.40), flatten transform to 2D integer px translate so browser rasterizes crisp 1:1 glyphs
+        if (isFocal && t >= LOCK_TIME_S) {
+          el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+        } else {
+          el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, ${z.toFixed(1)}px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg) rotateZ(${rz.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+        }
+
         if (el.textContent !== glyph) {
           el.textContent = glyph;
         }
         el.dataset.wordActive = wordHighlighted ? 'true' : 'false';
-        el.dataset.accent = spec.focalIndex === 3 && t >= 5.35 ? 'true' : 'false';
+        el.dataset.accent = spec.focalIndex === 3 && t >= 6.15 ? 'true' : 'false';
       }
     },
     [field, isMobile],
   );
 
-  // Animation loop + deterministic seek hook + resize/visibility handling
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -522,10 +556,8 @@ export function PareCrosswordIntro({ locale, studioHref = '/projects' }: PareCro
       data-elapsed={elapsed.toFixed(2)}
     >
       <div className="pare-wrap pare-hero-stage">
-        {/* Accessible brand identity — screen readers announce PARÉ, never dozens of random tiles */}
         <h1 className="sr-only">PARÉ — {copy.headline}</h1>
 
-        {/* Kinetic Crossword Field (aria-hidden decorative typographic mechanism) */}
         <div
           ref={shellRef}
           className="pare-crossword-shell"
@@ -549,7 +581,6 @@ export function PareCrosswordIntro({ locale, studioHref = '/projects' }: PareCro
           </div>
         </div>
 
-        {/* Positioned copy & sculptural oval CTAs */}
         <div className="pare-hero-copy" data-visible={isCopyVisible ? 'true' : 'false'}>
           <p className="pare-hero-title">{copy.headline}</p>
           <p className="pare-hero-support">{copy.support}</p>
@@ -565,7 +596,6 @@ export function PareCrosswordIntro({ locale, studioHref = '/projects' }: PareCro
           </div>
         </div>
 
-        {/* Non-blocking Skip / Replay control */}
         <div className="pare-crossword-controls">
           {!isResolved ? (
             <button
